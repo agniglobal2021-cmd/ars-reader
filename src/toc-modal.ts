@@ -1,6 +1,7 @@
 import { Modal, Notice, setIcon, type App } from "obsidian";
 import type { TOCItem } from "../vendor/foliate-js/view.js";
 import type { Bookmark } from "./bookmarks";
+import { cssOf, type Highlight } from "./highlights";
 
 /** What the reader knows about a top-level chapter. `skeleton` is null when the book has no outline. */
 export interface ChapterMark {
@@ -20,7 +21,17 @@ export interface BookmarkSource {
 	available: boolean;
 }
 
-export type TocTab = "toc" | "bookmarks";
+/** The book's highlights, as the reader has them. */
+export interface HighlightSource {
+	/** In the order of the book. */
+	list(): Highlight[];
+	go(cfi: string): void;
+	remove(cfi: string): Promise<void>;
+	/** A book without a card has nowhere to keep them; a PDF or a comic has no words to colour. */
+	available: boolean;
+}
+
+export type TocTab = "toc" | "bookmarks" | "highlights";
 
 export interface TocOptions {
 	toc: TOCItem[];
@@ -28,6 +39,7 @@ export interface TocOptions {
 	go(href: string): void;
 	marks?: Map<TOCItem, ChapterMark>;
 	bookmarks?: BookmarkSource;
+	highlights?: HighlightSource;
 	tab?: TocTab;
 }
 
@@ -55,6 +67,7 @@ export class TocModal extends Modal {
 		if (this.opts.bookmarks) this.renderTabs(this.opts.bookmarks);
 		else this.titleEl.setText("Оглавление");
 		if (this.tab === "bookmarks" && this.opts.bookmarks) this.renderBookmarks(this.opts.bookmarks);
+		else if (this.tab === "highlights" && this.opts.highlights) this.renderHighlights(this.opts.highlights);
 		else this.renderToc();
 	}
 
@@ -74,6 +87,8 @@ export class TocModal extends Modal {
 		};
 		tab("toc", "Оглавление");
 		tab("bookmarks", "Закладки", count);
+		const hl = this.opts.highlights;
+		if (hl) tab("highlights", "Выделения", hl.available ? hl.list().length : 0);
 	}
 
 	private renderToc(): void {
@@ -163,6 +178,45 @@ export class TocModal extends Modal {
 		}
 		el.createEl("p", { cls: "ars-reader-muted ars-reader-bm-where", text: "Закладки лежат в карточке книги, в разделе «Закладки»: там их можно переименовать." });
 		window.setTimeout(() => (currentEl as HTMLElement | null)?.scrollIntoView({ block: "center" }), 0);
+	}
+
+	private renderHighlights(source: HighlightSource): void {
+		const el = this.contentEl;
+		if (!source.available) {
+			el.createEl("p", { cls: "ars-reader-muted", text: "Выделять можно текст книги с карточкой: в EPUB, FB2, MOBI и AZW3. У PDF и комиксов страницы — картинки." });
+			return;
+		}
+		const list = source.list();
+		if (!list.length) {
+			el.createEl("p", { cls: "ars-reader-muted ars-reader-hl-empty", text: "Выделений пока нет. Выдели слова в книге и выбери цвет на панели внизу." });
+			return;
+		}
+		const ul = el.createEl("ul", { cls: "ars-reader-bookmarks ars-reader-highlights" });
+		for (const h of list) {
+			const li = ul.createEl("li", { cls: "ars-reader-bm ars-reader-hl-item" });
+			li.style.setProperty("--ars-reader-swatch", cssOf(h.color));
+			const go = li.createEl("button", { cls: "ars-reader-bm-go", attr: { type: "button" } });
+			go.createSpan({ cls: "ars-reader-hl-item-quote", text: h.text });
+			if (h.note) go.createSpan({ cls: "ars-reader-hl-item-note", text: h.note });
+			go.createSpan({ cls: "ars-reader-bm-excerpt", text: h.label });
+			go.addEventListener("click", () => {
+				this.close();
+				source.go(h.cfi);
+			});
+			const del = li.createEl("button", { cls: "clickable-icon ars-reader-bm-remove", attr: { type: "button", "aria-label": "Удалить выделение" } });
+			setIcon(del, "x");
+			del.addEventListener("click", async () => {
+				del.disabled = true;
+				try {
+					await source.remove(h.cfi);
+				} catch (e) {
+					console.error("[ars-reader] highlight", e);
+					new Notice(`Читальня: выделение осталось. ${e instanceof Error ? e.message : ""}`, 8000);
+				}
+				this.render();
+			});
+		}
+		el.createEl("p", { cls: "ars-reader-muted ars-reader-bm-where", text: "Выделения лежат в карточке книги, в разделе «Выделения», вместе с заметками." });
 	}
 
 	onClose(): void {

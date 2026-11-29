@@ -93,7 +93,44 @@ export class View extends HTMLElement {
 	goRight(): Promise<void>;
 	getSectionFractions(): number[];
 	/** Section index (and anchor) of an href, a CFI or a section number. */
-	resolveNavigation(target: string | number): { index: number; anchor?: unknown } | undefined;
+	resolveNavigation(target: string | number): { index: number; anchor?: (doc: Document) => Element | Range | null } | undefined;
+	/** The CFI of a range in section `index` (of the section itself without a range). */
+	getCFI(index: number, range?: Range): string;
+	/** Draws an annotation where its CFI is (through «draw-annotation»), or takes it away. */
+	addAnnotation(annotation: Annotation, remove?: boolean): Promise<{ index: number; label: string } | undefined>;
+	deleteAnnotation(annotation: Annotation): Promise<unknown>;
+	deselect(): void;
+	/** Finds the query in the book, section by section; marks the matches. */
+	search(opts: SearchOptions): AsyncGenerator<SearchStep | "done">;
+	clearSearch(): void;
+}
+
+export interface Annotation {
+	value: string;
+	[key: string]: unknown;
+}
+
+export interface SearchOptions {
+	query: string;
+	/** Only this section. */
+	index?: number;
+	matchCase?: boolean;
+	matchDiacritics?: boolean;
+	matchWholeWords?: boolean;
+	draw?: (rects: DOMRectList, options?: Record<string, unknown>) => SVGElement;
+	drawOptions?: Record<string, unknown>;
+}
+
+export interface SearchExcerpt {
+	pre: string;
+	match: string;
+	post: string;
+}
+
+export interface SearchStep {
+	progress?: number;
+	label?: string;
+	subitems?: { cfi: string; excerpt: SearchExcerpt }[];
 }
 
 export class ResponseError extends Error {}

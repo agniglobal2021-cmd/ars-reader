@@ -1,10 +1,12 @@
 // The reading journal, the statistics and the library's note: pure parts, no Obsidian.
-import { authorKey, authorNames, findAuthor, groupAuthors, NO_AUTHOR, surname } from "../src/authors";
+import { authorSegments, replaceSegment, sameAuthors, segmentAt, suggestAuthors, type AuthorChoice } from "../src/author-hints";
+import { authorKey, authorName, authorNames, findAuthor, groupAuthors, isAuthorLink, likelySame, NO_AUTHOR, surname } from "../src/authors";
 import {
 	bookmarkLabel, bookmarkLine, bookmarksOf, excerptOf, onPage, pageBounds, parsePlaceUri, placeUri, plainLine, sortBookmarks,
 	withBookmark, withoutBookmarks,
 } from "../src/bookmarks";
 import { localDate } from "../src/dates";
+import { colorOf, highlightBlock, highlightsOf, sortHighlights, withHighlight, withHighlightChanged, withoutHighlights, type Highlight } from "../src/highlights";
 import { cleanDevice, journalFile, parseJournal, sessionLine, Sitting } from "../src/sessions";
 import { canonical, cleanName, renamed, sameName, tidy, toggled } from "../src/collections";
 import { sizeText, trashText } from "../src/delete-text";
@@ -168,6 +170,8 @@ import { check, same } from "./check";
 	same("surname: a particle stays out of it", surname("Антуан де Сент-Экзюпери"), "Сент-Экзюпери");
 	same("surname: «мл.» is no surname", surname("Мартин Лютер Кинг мл."), "Кинг");
 	same("surname: one name", surname("Платон"), "Платон");
+	same("surname: as catalogues write it, with the patronymic last", [surname("Толстой Лев Николаевич"), surname("Ахматова Анна Андреевна")], ["Толстой", "Ахматова"]);
+	same("surname: «-вич» of a surname stays a surname", [surname("Владислав Ходасевич"), surname("Адам Мицкевич"), surname("Лев Николаевич Толстой")], ["Ходасевич", "Мицкевич", "Толстой"]);
 	same("authors: through a comma or a semicolon, as the form takes them", authorNames(["Илья Ильф, Евгений Петров", " Лев   Толстой ", "А; Б"]), ["Илья Ильф", "Евгений Петров", "Лев Толстой", "А", "Б"]);
 	check("authors: one whatever the order of words, the case, «ё» and the dots",
 		authorKey("Лев Толстой") === authorKey("толстой лев") && authorKey("Толстой Л.Н.") === authorKey("Толстой Л. Н.")
@@ -190,6 +194,44 @@ import { check, same } from "./check";
 	const model = { reading: [], fresh: books, done: [], collections: [], authors, stats: null };
 	same("authors: a search by name or by a book", pickAuthors(model, "аэлита").map((a) => a.name), ["Алексей Толстой"]);
 	same("authors: an author's page lists the books", pick(model, "", { kind: "author", name: "лев толстой" }).map((x) => x.title), ["Анна Каренина", "Война и мир"]);
+}
+
+// ── author cards: «Автор» links to them; one person, one name ──
+{
+	same("author: a link means its card, whatever it shows", ["[[Лев Толстой]]", "[[Авторы/Лев Толстой|Толстой]]", " [[Авторы/Лев Толстой.md]] ", "[[Лев Толстой#Биография]]"].map(authorName),
+		["Лев Толстой", "Лев Толстой", "Лев Толстой", "Лев Толстой"]);
+	same("author: a plain name stays, the spaces tidied", authorName("  Лев   Толстой "), "Лев Толстой");
+	check("author: a link or a plain name", isAuthorLink("[[Лев Толстой]]") && isAuthorLink(" [[Авторы/Лев Толстой|Толстой]] ") && !isAuthorLink("Лев Толстой") && !isAuthorLink("[[Лев]] Толстой"));
+	check("author: most likely the same — the initials, the order, the surname alone",
+		likelySame("Л. Н. Толстой", "Лев Толстой") && likelySame("Толстой Лев", "Лев Николаевич Толстой") && likelySame("Толстой", "Лев Толстой") && likelySame("толстой л.", "Лев Толстой"));
+	check("author: not the same — another first name, another surname",
+		!likelySame("Алексей Толстой", "Лев Толстой") && !likelySame("А. Н. Толстой", "Лев Толстой") && !likelySame("Лев Толстов", "Лев Толстой") && !likelySame("", "Лев Толстой")
+		&& !likelySame("Иван Петров", "Иван Павлов") && !likelySame("Толстой Лев", "Толстой Алексей") && !likelySame("Лев Толстой", "Лев Гумилёв"));
+	check("author: the same in the catalogues' order", likelySame("Толстой Лев Николаевич", "Лев Толстой") && likelySame("Петров Иван", "Иван Петров") && !likelySame("Петров Пётр", "Иван Петров"));
+
+	const known: AuthorChoice[] = [
+		{ name: "Лев Толстой", aliases: ["Толстой Л. Н."] }, { name: "Алексей Толстой", aliases: [] },
+		{ name: "Фёдор Достоевский", aliases: [] }, { name: "Илья Ильф", aliases: [] },
+	];
+	const names = (l: AuthorChoice[]) => l.map((a) => a.name);
+	same("hints: the field's authors and where each is", authorSegments("Ильф,  Евгений Петров ;"), [
+		{ start: 0, end: 4, text: "Ильф" }, { start: 7, end: 21, text: "Евгений Петров" }, { start: 23, end: 23, text: "" },
+	]);
+	same("hints: the author at the caret", ["Ильф, Пет", "Ильф, Пет"].map((v, i) => segmentAt(v, i ? 2 : v.length).text), ["Пет", "Ильф"]);
+	same("hints: the caret after a comma is in the next author", segmentAt("Ильф, ", 6), { start: 6, end: 6, text: "" });
+	same("hints: the beginning of a surname", names(suggestAuthors("толс", known)), ["Алексей Толстой", "Лев Толстой"]);
+	same("hints: the beginnings of the words, in any order, «ё» or «е»", names(suggestAuthors("т лев", known)).concat(names(suggestAuthors("федор", known))), ["Лев Толстой", "Фёдор Достоевский"]);
+	same("hints: by another spelling of the card", names(suggestAuthors("Толстой Л. Н", known)), ["Лев Толстой"]);
+	same("hints: one letter is too little; a name typed in full needs none", [suggestAuthors("т", known).length, suggestAuthors("лев толстой", known).length], [0, 0]);
+	same("hints: an author already in the field is not offered", names(suggestAuthors("толс", known, ["толстой лев"])), ["Алексей Толстой"]);
+	same("hints: a name from the file most likely a known one", names(sameAuthors("Л. Толстой", known)), ["Лев Толстой"]);
+	same("hints: …also in the catalogues' order", names(sameAuthors("Толстой Лев Николаевич", known)), ["Лев Толстой"]);
+	same("hints: a surname alone — each known author of it", names(sameAuthors("Толстой", known)), ["Алексей Толстой", "Лев Толстой"]);
+	same("hints: a known spelling needs no hint", [sameAuthors("Толстой Л.Н.", known).length, sameAuthors("лев толстой", known).length, sameAuthors("Евгений Петров", known).length], [0, 0, 0]);
+	const at = (v: string, caret: number) => segmentAt(v, caret);
+	same("hints: the author replaced, the rest kept", replaceSegment("Ильф,толс", at("Ильф,толс", 9), "Лев Толстой"), { value: "Ильф, Лев Толстой", caret: 17 });
+	same("hints: …in the middle, the caret after it", replaceSegment("Ильф, Л. Толстой, Петров", at("Ильф, Л. Толстой, Петров", 8), "Лев Толстой"), { value: "Ильф, Лев Толстой, Петров", caret: 17 });
+	same("hints: an empty place after a comma filled", replaceSegment("Ильф, ", at("Ильф, ", 6), "Евгений Петров"), { value: "Ильф, Евгений Петров", caret: 20 });
 }
 
 // ── bookmarks: lines in the card ──
@@ -236,4 +278,40 @@ import { check, same } from "./check";
 	check("page: a page before is not", !!page && !onPage("epubcfi(/6/12!/4/2/1:0)", page.start, page.end));
 	check("page: a PDF page is one place", onPage("epubcfi(/6/8)", "epubcfi(/6/8)", "epubcfi(/6/8)") && !onPage("epubcfi(/6/10)", "epubcfi(/6/8)", "epubcfi(/6/8)"));
 	check("page: a place that cannot be read is on no page", !onPage("глава", "epubcfi(/6/8)", "epubcfi(/6/8)"));
+}
+
+// ── highlights: callouts in the card ──
+{
+	const fp = "a1b2";
+	const h = (cfi: string, text: string, extra: Partial<Highlight> = {}): Highlight => ({ cfi, color: "жёлтый", text, note: "", label: "Глава 1 · 5%", ...extra });
+	const one = h("epubcfi(/6/14!/4/2/10,/1:0,/1:20)", "Он вошёл в комнату.");
+	const block = highlightBlock(fp, one);
+	check("highlight: a callout with the colour, the link to the place and the words",
+		block[0].startsWith("> [!quote|жёлтый] [Глава 1 · 5%](obsidian://ars-reader?book=a1b2&at=epubcfi%28") && block[1] === "> Он вошёл в комнату." && block.length === 2, JSON.stringify(block));
+	same("highlight: Markdown in the words stays words", highlightBlock(fp, h("epubcfi(/6/4!/4/2/1:0)", "- #тег *звёзды* [[ссылка]] $5\n\n1. пункт"))
+		.slice(1), ["> \\- \\#тег \\*звёзды\\* \\[\\[ссылка\\]\\] \\$5", "> 1\\. пункт"]);
+	same("highlight: read back as it was", highlightsOf(withHighlight("", fp, h("epubcfi(/6/4!/4/2/1:0)", "- #тег *звёзды* [[ссылка]] $5\n\n1. пункт"))).map((x) => x.text),
+		["- #тег *звёзды* [[ссылка]] $5\n1. пункт"]);
+	const card = "![[Обложка.jpg|180]]\n\nМои записи.\n";
+	const first = withHighlight(card, fp, one);
+	same("highlight: the first one makes «## Выделения» at the end", first, `${card}\n## Выделения\n\n${block.join("\n")}\n`);
+	same("highlight: read back", highlightsOf(first), [one]);
+	const later = h("epubcfi(/6/16!/4/2/1:0)", "Позже в книге.", { color: "синий", note: "Мысль.\n\nВторая мысль." });
+	const earlier = h("epubcfi(/6/8!/4/2/1:0)", "Раньше в книге.", { color: "зелёный" });
+	const three = withHighlight(withHighlight(first, fp, later), fp, earlier);
+	same("highlight: in the order of the book, whatever order they were made in", highlightsOf(three).map((x) => x.text), ["Раньше в книге.", "Он вошёл в комнату.", "Позже в книге."]);
+	same("highlight: a note of two paragraphs", highlightsOf(three)[2].note, "Мысль.\n\nВторая мысль.");
+	check("highlight: callouts parted by an empty line", !/^>.*\n>\s*\[!quote/m.test(three), three);
+	const changed = withHighlightChanged(three, fp, one.cfi, { color: "розовый", note: "Заметка на полях." });
+	same("highlight: colour and note changed in place", highlightsOf(changed).map((x) => `${x.color}:${x.note}`), ["зелёный:", "розовый:Заметка на полях.", "синий:Мысль.\n\nВторая мысль."]);
+	same("highlight: a name given in the card stays", highlightsOf(changed.replace("[Глава 1 · 5%]", "[Про свечу]"))[0].label, "Про свечу");
+	same("highlight: taken out, the rest stays", highlightsOf(withoutHighlights(three, new Set([one.cfi]))).map((x) => x.text), ["Раньше в книге.", "Позже в книге."]);
+	check("highlight: …without empty lines left behind", !/\n\n\n/.test(withoutHighlights(three, new Set([one.cfi]))), withoutHighlights(three, new Set([one.cfi])));
+	same("highlight: the last one out, the heading goes too", withoutHighlights(first, new Set([one.cfi])), card);
+	const marked = "## Мысли\nа\n\n## Закладки\n\n- [Глава 1 · 5%](obsidian://ars-reader?book=a1b2&at=epubcfi%28%2F6%2F4%29)\n";
+	same("highlight: the section goes before the bookmarks", withHighlight(marked, fp, one), `## Мысли\nа\n\n## Выделения\n\n${block.join("\n")}\n\n## Закладки\n\n- [Глава 1 · 5%](obsidian://ars-reader?book=a1b2&at=epubcfi%28%2F6%2F4%29)\n`);
+	same("highlight: …and out again, the card as it was", withoutHighlights(withHighlight(marked, fp, one), new Set([one.cfi])), marked);
+	same("highlight: a colour word as written, or yellow", [colorOf("Зелёный"), colorOf("зеленый"), colorOf("лиловый")], ["зелёный", "зелёный", "жёлтый"]);
+	same("highlights: in the order of the book", sortHighlights([later, earlier, one]).map((x) => x.text), ["Раньше в книге.", "Он вошёл в комнату.", "Позже в книге."]);
+	same("highlight: a callout of yours with no link is no highlight", highlightsOf("## Выделения\n\n> [!quote] Просто цитата\n> текст\n"), []);
 }

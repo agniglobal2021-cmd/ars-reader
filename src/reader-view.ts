@@ -1,4 +1,4 @@
-import { FileView, Notice, Platform, type Menu, type TFile, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import { FileView, Notice, Platform, setIcon, type Menu, type TFile, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { isCFI } from "../vendor/foliate-js/epubcfi.js";
 import type { Progress, TOCItem } from "../vendor/foliate-js/view.js";
 import { AppearanceModal } from "./appearance";
@@ -6,16 +6,21 @@ import { readLook, resolveTheme } from "./book-css";
 import { bookData, formatOf, type BookData } from "./book-meta";
 import { bookmarkLabel, excerptOf, onPage, pageBounds, sortBookmarks, type Bookmark } from "./bookmarks";
 import { STATUS, type FileFacts, type Position } from "./card";
+import { ConfirmModal } from "./dialogs";
+import { HighlightNoteModal } from "./highlight-note";
+import { COLORS, cssOf, DEFAULT_COLOR, sortHighlights, type ColorName, type Highlight } from "./highlights";
 import { bookChapters, chapterIndex, chapterOf, type Chapter } from "./chapters";
 import { openBookCollections } from "./collections-ui";
 import { partialMd5 } from "./fingerprint";
 import { BOOK_EXTENSIONS, explainOpenError, MIME, READER_EXTENSIONS } from "./formats";
+import type { Footnote } from "./footnotes";
 import { FULLSCREEN, setFullscreen } from "./fullscreen";
 import { Sitting } from "./sessions";
 import { coverOf } from "./book-file";
 import type ReaderPlugin from "./main";
 import { cardName } from "./names";
-import { ReaderCore } from "./reader-core";
+import { ReaderCore, type TextSelection } from "./reader-core";
+import { SearchModal, type SearchState } from "./search-modal";
 import { SAVE_EVERY_MS } from "./settings";
 import { ThoughtModal } from "./thought-modal";
 import { TocModal, type ChapterMark, type TocTab } from "./toc-modal";
@@ -63,11 +68,21 @@ export class ReaderView extends FileView {
 	private fingerprint = "";
 	/** The card's «## Закладки», as last read. */
 	private bookmarks: Bookmark[] = [];
+	/** The card's «## Выделения», as last read. */
+	private highlights: Highlight[] = [];
+	/** Text selected in the book, while it is. */
+	private selection: TextSelection | null = null;
+	/** The bar of colours under selected text. */
+	private selBar: HTMLElement | null = null;
 	private bookmarkTicket = 0;
 	/** A place to open at instead of the card's (a bookmark link), until the book is on screen. */
 	private pendingAt: string | null = null;
 	private bookmarkEl: HTMLElement | null = null;
 	private ribbonEl: HTMLElement | null = null;
+	/** A footnote's window over the page. */
+	private noteEl: HTMLElement | null = null;
+	/** The last search in this book: the window opens with it. */
+	private search: SearchState = { query: "", groups: [], done: false };
 	private stageEl!: HTMLElement;
 	private footerEl!: HTMLElement;
 	private statusEl!: HTMLElement;
@@ -104,6 +119,7 @@ export class ReaderView extends FileView {
 		this.bookmarkEl = this.addAction(this.plugin.icon(["bookmark"]), "Закладка", () => void this.toggleBookmark());
 		this.bookmarkEl.addClass("ars-reader-bookmark");
 		this.addAction("list", "Оглавление", () => void this.openToc());
+		this.addAction("search", "Поиск по книге", () => this.openSearch());
 		this.addAction(this.plugin.icon(["notebook-pen", "file-pen-line", "file-edit", "pencil"]), "Конспект", () => void this.openOutline());
 		this.addAction("plus", "Мысль в конспект", () => this.openThought());
 		this.registerInterval(window.setInterval(() => void this.save(), SAVE_EVERY_MS));
@@ -117,7 +133,7 @@ export class ReaderView extends FileView {
 		this.registerDomEvent(window, "resize", () => this.fitChrome());
 		// Bookmarks written on the other device, or changed by hand in the card
 		this.registerEvent(this.app.metadataCache.on("changed", (file) => {
-			if (file.path === this.card?.path) void this.loadBookmarks();
+			if (file.path === this.card?.path) void this.loadMarks();
 		}));
 	}
 
@@ -164,6 +180,7 @@ export class ReaderView extends FileView {
 	onPaneMenu(menu: Menu, source: string): void {
 		menu.addItem((i) => i.setTitle("Вид").setIcon("type").onClick(() => this.openAppearance()));
 		menu.addItem((i) => i.setTitle("Закладки").setIcon(this.plugin.icon(["bookmark"])).onClick(() => void this.openToc("bookmarks")));
+		menu.addItem((i) => i.setTitle("Поиск по книге").setIcon("search").onClick(() => this.openSearch()));
 		menu.addItem((i) => i.setTitle("Данные книги").setIcon(this.plugin.icon(["square-pen", "pencil-line", "pencil"])).onClick(() => void this.openData()));
 		menu.addItem((i) => i.setTitle("Карточка книги").setIcon("file-text").onClick(() => void this.openCard()));
 		const card = this.card;
@@ -208,6 +225,9 @@ export class ReaderView extends FileView {
 				onRelocate: (p) => this.onRelocate(p),
 				onToggleChrome: () => this.toggleChrome(),
 				onExternalLink: (href) => window.open(href, "_blank"),
+				onFootnote: (note) => this.showNote(note),
+				onSelection: (sel) => this.onSelection(sel),
+				onHighlight: (cfi) => this.openHighlight(cfi),
 			});
 			if (ticket !== this.loading) {
 				core.destroy();
@@ -269,7 +289,7 @@ export class ReaderView extends FileView {
 		this.title = title;
 		this.updateHeader();
 		this.checkSitting();
-		void this.loadBookmarks();
+		void this.loadMarks();
 	}
 
 	/** You are reading this book now: it is on screen and the app is in front. */
@@ -397,8 +417,13 @@ export class ReaderView extends FileView {
 		this.first = null;
 		this.fingerprint = "";
 		this.bookmarks = [];
+		this.highlights = [];
 		this.bookmarkTicket++;
 		this.markPage();
+		this.hideNote();
+		this.selection = null;
+		this.hideSelBar();
+		this.search = { query: "", groups: [], done: false };
 		this.hinted.clear();
 		this.hideHint();
 		this.setImmersive(false);
@@ -443,12 +468,17 @@ export class ReaderView extends FileView {
 		const p = look.palettes[this.theme()];
 		this.contentEl.style.setProperty("--ars-reader-page-bg", p.bg);
 		this.contentEl.style.setProperty("--ars-reader-page-fg", p.fg);
+		// A footnote's window speaks in the book's own letter
+		this.contentEl.style.setProperty("--ars-reader-note-font", this.plugin.settings.font === "sans" ? look.sans : look.serif);
 		this.pageBg = p.bg;
 		if (this.containerEl.hasClass(IMMERSIVE)) this.syncImmersive(this.app.workspace.getActiveViewOfType(ReaderView) === this);
 		return look;
 	}
 
 	private onRelocate(p: Progress): void {
+		// A page turned under the footnote's window: the window goes, and the bar of a selection
+		this.hideNote();
+		if (!this.selection) this.hideSelBar();
 		const percent = Math.round((p.fraction ?? 0) * 100);
 		const chapter = p.tocItem?.label?.replace(/\s+/g, " ").trim() ?? "";
 		this.latest = { cfi: p.cfi, percent, chapter };
@@ -572,7 +602,7 @@ export class ReaderView extends FileView {
 		const core = this.core;
 		if (!core) return;
 		const marks = await this.chapterMarks().catch(() => new Map<TOCItem, ChapterMark>());
-		await this.loadBookmarks();
+		await this.loadMarks();
 		if (this.core !== core) return;
 		new TocModal(this.app, {
 			toc: core.book.toc ?? [],
@@ -587,27 +617,78 @@ export class ReaderView extends FileView {
 				go: (cfi) => void core.goTo(cfi),
 				remove: (cfi) => this.removeBookmarks([cfi]),
 			},
+			highlights: {
+				available: !!this.card && !core.isFixedLayout,
+				list: () => sortHighlights(this.highlights),
+				go: (cfi) => void core.goTo(cfi),
+				remove: (cfi) => this.removeHighlight(cfi),
+			},
+		}).open();
+	}
+
+	// ── footnotes ──
+
+	/** The note in a window over the page; «Перейти к сноске» goes to it, a tap beside it closes it. */
+	private showNote(note: Footnote): void {
+		this.hideNote();
+		const layer = this.stageEl.createDiv({ cls: "ars-reader-note-layer" });
+		layer.addEventListener("click", (e) => {
+			if (e.target === layer) this.hideNote();
+		});
+		const card = layer.createDiv({ cls: "ars-reader-note", attr: { role: "dialog", "aria-label": "Сноска" } });
+		const head = card.createDiv({ cls: "ars-reader-note-head" });
+		head.createSpan({ cls: "ars-reader-note-title", text: note.label ? `Сноска ${note.label}` : "Сноска" });
+		const go = head.createEl("button", { cls: "ars-reader-note-go", text: "Перейти к сноске", attr: { type: "button" } });
+		go.addEventListener("click", () => {
+			this.hideNote();
+			void this.core?.goTo(note.href);
+		});
+		const close = head.createEl("button", { cls: "clickable-icon ars-reader-note-close", attr: { type: "button", "aria-label": "Закрыть" } });
+		setIcon(close, "x");
+		close.addEventListener("click", () => this.hideNote());
+		card.createDiv({ cls: "ars-reader-note-body" }).append(note.body);
+		this.noteEl = layer;
+	}
+
+	private hideNote(): void {
+		this.noteEl?.remove();
+		this.noteEl = null;
+	}
+
+	// ── search ──
+
+	/** «Поиск по книге»: the window opens with the last search of this book. */
+	openSearch(): void {
+		const core = this.core;
+		if (!core) return;
+		new SearchModal(this.app, {
+			state: this.search,
+			run: (query) => core.search(query),
+			go: (cfi) => void core.goTo(cfi),
+			clear: () => core.clearSearch(),
 		}).open();
 	}
 
 	// ── bookmarks ──
 
-	/** The card's bookmarks again: after a change here, on the other device or by hand. */
-	private async loadBookmarks(): Promise<void> {
+	/** The card's bookmarks and highlights again: after a change here, on the other device or by hand. */
+	private async loadMarks(): Promise<void> {
 		const card = this.card;
 		const ticket = ++this.bookmarkTicket;
-		let list: Bookmark[] = [];
+		let got: { bookmarks: Bookmark[]; highlights: Highlight[] } = { bookmarks: [], highlights: [] };
 		if (card) {
 			try {
-				list = await this.plugin.cards.bookmarks(card);
+				got = await this.plugin.cards.marks(card);
 			} catch (e) {
-				console.error("[ars-reader] bookmarks", e);
+				console.error("[ars-reader] marks", e);
 				return;
 			}
 		}
 		if (ticket !== this.bookmarkTicket || this.card !== card) return;
-		this.bookmarks = list;
+		this.bookmarks = got.bookmarks;
+		this.highlights = got.highlights;
 		this.markPage();
+		this.drawHighlights();
 	}
 
 	/** The bookmarks on the page on screen. */
@@ -656,7 +737,7 @@ export class ReaderView extends FileView {
 		} catch (e) {
 			this.bookmarkFailed(e);
 		}
-		if (this.card === card) await this.loadBookmarks();
+		if (this.card === card) await this.loadMarks();
 	}
 
 	private async removeBookmarks(places: string[]): Promise<void> {
@@ -668,7 +749,7 @@ export class ReaderView extends FileView {
 		try {
 			await this.plugin.cards.removeBookmarks(card, places);
 		} finally {
-			if (this.card === card) await this.loadBookmarks();
+			if (this.card === card) await this.loadMarks();
 		}
 	}
 
@@ -683,6 +764,193 @@ export class ReaderView extends FileView {
 		const chapter = p.tocItem?.label ?? "";
 		const place = this.core?.isFixedLayout && p.section ? `стр. ${p.section.current + 1}` : `${Math.round((p.fraction ?? 0) * 100)}%`;
 		return bookmarkLabel(chapter, place);
+	}
+
+	// ── highlights ──
+
+	/** The book draws the card's highlights; a note adds a dot after the words. */
+	private drawHighlights(): void {
+		this.core?.setMarks(this.highlights.map((h) => ({ cfi: h.cfi, color: cssOf(h.color), note: !!h.note })));
+	}
+
+	private onSelection(sel: TextSelection | null): void {
+		this.selection = sel;
+		if (sel) this.showSelBar();
+		else this.hideSelBar();
+	}
+
+	/** Under selected text: the colours, «Заметка», «Копировать». */
+	private showSelBar(): void {
+		if (this.selBar) return;
+		const bar = this.stageEl.createDiv({ cls: "ars-reader-selbar", attr: { role: "toolbar", "aria-label": "Выделенный текст" } });
+		// A finger on the bar must not take the selection away
+		bar.addEventListener("pointerdown", (e) => e.preventDefault());
+		bar.addEventListener("mousedown", (e) => e.preventDefault());
+		this.swatches(bar, null, (c) => void this.highlightSelection(c));
+		bar.createDiv({ cls: "ars-reader-selbar-sep" });
+		this.barButton(bar, "message-square", "Заметка", () => void this.highlightSelection(DEFAULT_COLOR, true));
+		this.barButton(bar, "copy", "Копировать", () => void this.copyText(this.selection?.text ?? ""));
+		this.selBar = bar;
+	}
+
+	private hideSelBar(): void {
+		this.selBar?.remove();
+		this.selBar = null;
+	}
+
+	private swatches(parent: HTMLElement, current: ColorName | null, pick: (c: ColorName) => void): void {
+		for (const c of COLORS) {
+			const b = parent.createEl("button", {
+				cls: `ars-reader-swatch${current === c.name ? " is-current" : ""}`,
+				attr: { type: "button", "aria-label": `Цвет: ${c.name}`, "data-color": c.name },
+			});
+			b.style.setProperty("--ars-reader-swatch", c.css);
+			b.addEventListener("click", () => pick(c.name));
+		}
+	}
+
+	private barButton(parent: HTMLElement, icon: string, label: string, run: () => void, cls = ""): HTMLElement {
+		const b = parent.createEl("button", { cls: `ars-reader-selbar-button${cls}`, attr: { type: "button", "aria-label": label } });
+		setIcon(b.createSpan({ cls: "ars-reader-selbar-icon" }), this.plugin.icon([icon, "pencil"]));
+		b.createSpan({ cls: "ars-reader-selbar-text", text: label });
+		b.addEventListener("click", run);
+		return b;
+	}
+
+	private async copyText(text: string): Promise<void> {
+		try {
+			await navigator.clipboard.writeText(text);
+			new Notice("Скопировано", 1500);
+		} catch {
+			new Notice("Читальня: скопировать не вышло.", 4000);
+		}
+	}
+
+	/** The selected words become a highlight of this colour; with `note`, the note opens at once. */
+	private async highlightSelection(color: ColorName, note = false): Promise<void> {
+		const sel = this.selection;
+		const core = this.core;
+		const card = this.card;
+		if (!sel || !core) return;
+		if (!card) {
+			new Notice("Читальня: у книги нет карточки, выделению негде храниться. Заполни данные: ⋮ → «Данные книги».", 8000);
+			return;
+		}
+		const p = core.progress;
+		const h: Highlight = { cfi: sel.cfi, color, text: sel.text, note: "", label: p ? this.placeLabel(p) : "" };
+		core.clearSelection();
+		this.selection = null;
+		this.hideSelBar();
+		// The colour shows at once; the card is written right after
+		this.highlights = [...this.highlights, h];
+		this.drawHighlights();
+		try {
+			await this.plugin.cards.addHighlight(card, this.fingerprint, h);
+		} catch (e) {
+			this.highlightFailed(e);
+		}
+		if (this.card === card) await this.loadMarks();
+		if (note) this.editNote(h.cfi);
+	}
+
+	/** A tap on a highlight: its words, its note, the colours, and what to do with it. */
+	private openHighlight(cfi: string): void {
+		const h = this.highlights.find((x) => x.cfi === cfi);
+		if (!h) return;
+		this.hideNote();
+		const layer = this.stageEl.createDiv({ cls: "ars-reader-note-layer" });
+		layer.addEventListener("click", (e) => {
+			if (e.target === layer) this.hideNote();
+		});
+		const card = layer.createDiv({ cls: "ars-reader-note ars-reader-hl", attr: { role: "dialog", "aria-label": "Выделение" } });
+		card.style.setProperty("--ars-reader-swatch", cssOf(h.color));
+		const head = card.createDiv({ cls: "ars-reader-note-head" });
+		head.createSpan({ cls: "ars-reader-note-title", text: h.label || "Выделение" });
+		const close = head.createEl("button", { cls: "clickable-icon ars-reader-note-close", attr: { type: "button", "aria-label": "Закрыть" } });
+		setIcon(close, "x");
+		close.addEventListener("click", () => this.hideNote());
+		const body = card.createDiv({ cls: "ars-reader-note-body" });
+		body.createDiv({ cls: "ars-reader-hl-quote", text: h.text });
+		if (h.note) body.createDiv({ cls: "ars-reader-hl-text", text: h.note });
+		const tools = card.createDiv({ cls: "ars-reader-hl-tools" });
+		this.swatches(tools, h.color, (c) => {
+			this.hideNote();
+			void this.changeHighlight(cfi, { color: c });
+		});
+		tools.createDiv({ cls: "ars-reader-selbar-sep" });
+		this.barButton(tools, "message-square", h.note ? "Изменить заметку" : "Заметка", () => {
+			this.hideNote();
+			this.editNote(cfi);
+		});
+		this.barButton(tools, "copy", "Копировать", () => void this.copyText(h.text));
+		this.barButton(tools, "trash-2", "Удалить", () => {
+			this.hideNote();
+			void this.removeHighlight(cfi).catch((e) => this.highlightFailed(e, true));
+		}, " is-danger");
+		this.noteEl = layer;
+	}
+
+	/** «Заметка»: your words beside the highlight. */
+	private editNote(cfi: string): void {
+		const h = this.highlights.find((x) => x.cfi === cfi);
+		if (!h) return;
+		new HighlightNoteModal(this.app, {
+			quote: h.text,
+			note: h.note,
+			save: (note) => this.changeHighlight(cfi, { note }, true),
+		}).open();
+	}
+
+	private async changeHighlight(cfi: string, change: Partial<Pick<Highlight, "color" | "note">>, loud = false): Promise<void> {
+		const card = this.card;
+		if (!card) return;
+		this.highlights = this.highlights.map((h) => (h.cfi === cfi ? { ...h, ...change } : h));
+		this.drawHighlights();
+		try {
+			await this.plugin.cards.changeHighlight(card, this.fingerprint, cfi, change);
+		} catch (e) {
+			if (loud) throw e;
+			this.highlightFailed(e);
+		} finally {
+			if (this.card === card) await this.loadMarks();
+		}
+	}
+
+	/** Away with a highlight; one with a note asks first, the note would go with it. */
+	private async removeHighlight(cfi: string): Promise<void> {
+		const card = this.card;
+		const h = this.highlights.find((x) => x.cfi === cfi);
+		if (!card || !h) return;
+		const remove = async () => {
+			this.highlights = this.highlights.filter((x) => x.cfi !== cfi);
+			this.drawHighlights();
+			try {
+				await this.plugin.cards.removeHighlights(card, [cfi]);
+			} finally {
+				if (this.card === card) await this.loadMarks();
+			}
+		};
+		if (!h.note) return remove();
+		await new Promise<void>((resolve) => {
+			new ConfirmModal(this.app, {
+				title: "Удалить выделение",
+				cta: "Удалить",
+				working: "Удаляю…",
+				warning: true,
+				body: (el) => {
+					el.createEl("p", { text: "Выделение уйдёт из книги и из карточки, а с ним и заметка:" });
+					el.createEl("p", { cls: "ars-reader-muted", text: h.note });
+				},
+				run: remove,
+				onClose: resolve,
+			}).open();
+		});
+	}
+
+	private highlightFailed(e: unknown, removing = false): void {
+		console.error("[ars-reader] highlight", e);
+		const what = removing ? "выделение осталось в карточке" : "выделение не записалось в карточку";
+		new Notice(`Читальня: ${what}. ${e instanceof Error ? e.message : ""}`, 8000);
 	}
 
 	/** Read past a chapter: the furthest place is beyond its end. Skeleton: written under its heading. */

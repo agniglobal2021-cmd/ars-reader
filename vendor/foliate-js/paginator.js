@@ -894,8 +894,19 @@ export class Paginator extends HTMLElement {
         }
         // ars-reader: with the curl, a horizontal drag pulls the page by its corner
         this.#gesture = touch && e.touches.length === 1 && this.#curlEnabled && this.#dragTurns && !this.#locked
-            ? { x: touch.screenX, y: touch.screenY, hostY: this.#hostY(e, touch), samples: [], active: false, dead: false }
+            && !this.#selecting(e)
+            ? { x: touch.screenX, y: touch.screenY, t: e.timeStamp, hostY: this.#hostY(e, touch), samples: [], active: false, dead: false }
             : null
+    }
+    // ars-reader: words are selected on the page: a finger moves the selection, not the page
+    #selecting(e) {
+        const doc = e.target?.ownerDocument ?? e.target
+        const sel = doc?.getSelection?.()
+        return !!sel && !sel.isCollapsed
+    }
+    // ars-reader: a finger held still before it moves is a long press: iOS selects words with it
+    #held(e, t) {
+        return e.timeStamp - t > 450
     }
     // ars-reader: «only a tap on the edge» — a finger pulling the page leaves it where it is
     get #dragTurns() {
@@ -907,6 +918,8 @@ export class Paginator extends HTMLElement {
         if (state.pinched) return
         state.pinched = globalThis.visualViewport.scale > 1
         if (this.scrolled || state.pinched) return
+        // ars-reader: a selection being made or moved belongs to the system
+        if (this.#selecting(e) || this.#held(e, state.t)) return
         // ars-reader: pages that curl never slide under the finger, nor do pages a drag does not turn
         if (this.#curlEnabled || !this.#dragTurns) {
             if (e.touches.length === 1) e.preventDefault()
@@ -982,6 +995,12 @@ export class Paginator extends HTMLElement {
             g.dead = true
             g.native = true
             if (g.active) void this.#endDrag(null)
+            return
+        }
+        // ars-reader: a long press selects words, and the finger then moves the selection
+        if (!g.active && (this.#selecting(e) || this.#held(e, g.t))) {
+            g.dead = true
+            g.native = true
             return
         }
         e.preventDefault()

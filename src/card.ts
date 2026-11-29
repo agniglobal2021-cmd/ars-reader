@@ -1,6 +1,8 @@
 import type { App, FrontMatterCache, TFile } from "obsidian";
 import { bookmarkLine, bookmarksOf, withBookmark, withoutBookmarks, type Bookmark } from "./bookmarks";
+import { authorName } from "./authors";
 import { annotationOf, isOldBody, newBody, splitFrontmatter, withAnnotation, withCover } from "./card-body";
+import { highlightsOf, withHighlight, withHighlightChanged, withoutHighlights, type Highlight } from "./highlights";
 import { hasName, sameName, tidy } from "./collections";
 import { inFolder, joinPath, outlineName, titleScore } from "./names";
 import {
@@ -24,6 +26,8 @@ export interface Folders {
 
 export interface CardsDeps {
 	folders(): Folders;
+	/** The authors' names as links to their cards, the cards made when needed. Without it, plain names. */
+	authorLinks?(names: string[], from: string): Promise<string[]>;
 }
 
 export interface Candidate {
@@ -260,7 +264,7 @@ export class Cards {
 		const body = splitFrontmatter(await this.app.vault.cachedRead(card))[1];
 		return {
 			title: this.title(card),
-			author: list(get(fm, "author")),
+			author: list(get(fm, "author")).map(authorName),
 			year: yearOf(get(fm, "year")),
 			publisher: text(get(fm, "publisher")),
 			ISBN: text(get(fm, "ISBN")),
@@ -285,6 +289,9 @@ export class Cards {
 	 */
 	async write(card: TFile, f: BookFields, dirty: ReadonlySet<Field>, facts?: FileFacts, adopt = false): Promise<void> {
 		const fileLink = facts ? this.link(facts.book, card.path) : null;
+		const names = f.author.map((a) => a.trim()).filter(Boolean);
+		// «Автор» links to the authors' cards; a card of a new author is made now
+		const authors = this.deps.authorLinks && names.length ? await this.deps.authorLinks(names, card.path) : names;
 		await this.app.fileManager.processFrontMatter(card, (fm: Fm) => {
 			migrateCard(fm);
 			const put = (k: Key, v: unknown, force: boolean) => {
@@ -296,7 +303,7 @@ export class Cards {
 			};
 			const field = (k: Key & Field, v: unknown) => put(k, v, dirty.has(k));
 			field("title", f.title.trim());
-			field("author", f.author.map((a) => a.trim()).filter(Boolean));
+			field("author", authors);
 			field("year", yearOf(f.year));
 			field("publisher", f.publisher.trim());
 			field("ISBN", f.ISBN.trim());
@@ -335,7 +342,7 @@ export class Cards {
 	async setCover(card: TFile, cover: TFile, old: string[] = []): Promise<void> {
 		const before = this.fm(card);
 		const title = text(get(before, "title"));
-		const authors = list(get(before, "author"));
+		const authors = list(get(before, "author")).map(authorName);
 		const linktext = this.linktext(cover, card.path);
 		await this.app.fileManager.processFrontMatter(card, (fm: Fm) => {
 			migrateCard(fm);
@@ -490,10 +497,38 @@ export class Cards {
 		});
 	}
 
-	// ── bookmarks: «## Закладки» in the card's text ──
+	// ── bookmarks and highlights: «## Закладки» and «## Выделения» in the card's text ──
 
 	async bookmarks(card: TFile): Promise<Bookmark[]> {
 		return bookmarksOf(splitFrontmatter(await this.app.vault.cachedRead(card))[1]);
+	}
+
+	/** Both from one reading of the card. */
+	async marks(card: TFile): Promise<{ bookmarks: Bookmark[]; highlights: Highlight[] }> {
+		const body = splitFrontmatter(await this.app.vault.cachedRead(card))[1];
+		return { bookmarks: bookmarksOf(body), highlights: highlightsOf(body) };
+	}
+
+	private async editBody(card: TFile, edit: (body: string) => string): Promise<void> {
+		await this.app.vault.process(card, (t) => {
+			const [head, body] = splitFrontmatter(t);
+			const next = edit(body);
+			return next === body ? t : head + next;
+		});
+	}
+
+	/** A callout in «## Выделения», in the order of the book; the card gets the section when it has none. */
+	async addHighlight(card: TFile, fingerprint: string, h: Highlight): Promise<void> {
+		await this.editBody(card, (body) => withHighlight(body, fingerprint, h));
+	}
+
+	async changeHighlight(card: TFile, fingerprint: string, cfi: string, change: Partial<Pick<Highlight, "color" | "note">>): Promise<void> {
+		await this.editBody(card, (body) => withHighlightChanged(body, fingerprint, cfi, change));
+	}
+
+	async removeHighlights(card: TFile, places: readonly string[]): Promise<void> {
+		const set = new Set(places);
+		await this.editBody(card, (body) => withoutHighlights(body, set));
 	}
 
 	/** A line at the end of «## Закладки»; the card gets the section when it has none. */

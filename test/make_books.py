@@ -68,7 +68,16 @@ def make_epub(path):
         if i == 2:
             sub = ('<h2 id="part-a">Часть А</h2>\n' + "\n".join(f"<p>{paragraph(rnd)}</p>" for _ in range(8))
                    + '\n<h2 id="part-b">Часть Б</h2>\n' + "\n".join(f"<p>{paragraph(rnd)}</p>" for _ in range(8)))
-        chapters.append(xhtml(f"Глава {i}", f'<h1 id="top">Глава {i}. {rnd.choice(ADJ).capitalize()} {rnd.choice(WORDS)}</h1>\n{paras}\n{sub}'))
+        notes = ""
+        if i == 1:
+            # Footnotes: an EPUB 3 one in the chapter, a converted book's one at the end of the book,
+            # and an ordinary link that must still go where it points
+            notes = ('<p id="with-notes">Здесь первая сноска<a epub:type="noteref" href="#fn1" id="r1">1</a>, '
+                     'вторая<sup><a href="notes.xhtml#n2" id="r2">2</a></sup> и ссылка '
+                     '<a href="ch3.xhtml" id="ch3link">к третьей главе</a>.</p>\n')
+            paras += ('\n<aside epub:type="footnote" id="fn1"><p>Первая сноска: <i>курсив</i> и <b>жирный</b>.'
+                      '<script>parent.__pwned_note = 1</script><img src="missing.png" onerror="parent.__pwned_note = 1"/></p></aside>')
+        chapters.append(xhtml(f"Глава {i}", f'<h1 id="top">Глава {i}. {rnd.choice(ADJ).capitalize()} {rnd.choice(WORDS)}</h1>\n{notes}{paras}\n{sub}'))
 
     evil_head = '<meta http-equiv="refresh" content="0;url=javascript:parent.__pwned_refresh=1"/><script>parent.__pwned_head=1</script>'
     evil_body = """<h1>Глава с ловушками</h1>
@@ -96,6 +105,7 @@ def make_epub(path):
 <li><a href="ch5.xhtml">Глава 5</a></li>
 <li><a href="evil.xhtml">Глава с ловушками</a></li>
 </ol></nav>""")
+    endnotes = xhtml("Примечания", '<h1>Примечания</h1>\n<p id="n2"><a href="ch1.xhtml#r2">2</a> Вторая сноска — в конце книги.</p>')
     cover = xhtml("Обложка", '<div style="text-align:center"><img src="cover.png" alt="Обложка" style="max-height:95vh"/></div>')
     css = "body { font-family: serif; margin: 0 } h1 { font-size: 1.6em; margin: 0 0 1em } p { margin: 0; text-indent: 1.5em }\n"
     opf = """<?xml version="1.0" encoding="utf-8"?>
@@ -121,10 +131,12 @@ def make_epub(path):
 <item id="css" href="style.css" media-type="text/css"/>
 <item id="evil-js" href="evil.js" media-type="text/javascript"/>
 """ + "".join(f'<item id="ch{i}" href="ch{i}.xhtml" media-type="application/xhtml+xml"/>\n' for i in range(1, 6)) + """<item id="evil" href="evil.xhtml" media-type="application/xhtml+xml" properties="scripted svg"/>
+<item id="notes" href="notes.xhtml" media-type="application/xhtml+xml"/>
 </manifest>
 <spine>
 <itemref idref="cover"/>
 """ + "".join(f'<itemref idref="ch{i}"/>\n' for i in range(1, 6)) + """<itemref idref="evil"/>
+<itemref idref="notes" linear="no"/>
 </spine>
 </package>
 """
@@ -145,6 +157,7 @@ def make_epub(path):
         for i, ch in enumerate(chapters, 1):
             z.writestr(f"OEBPS/ch{i}.xhtml", ch, compress_type=zipfile.ZIP_DEFLATED)
         z.writestr("OEBPS/evil.xhtml", evil, compress_type=zipfile.ZIP_DEFLATED)
+        z.writestr("OEBPS/notes.xhtml", endnotes, compress_type=zipfile.ZIP_DEFLATED)
 
 
 def make_fb2():

@@ -267,6 +267,336 @@ body.is-phone.ars-reader-immersive .mod-root .workspace-leaf-content.ars-reader-
 	}
 }
 
+/* Сноска окошком поверх страницы: тап рядом закрывает */
+.ars-reader-note-layer {
+	position: absolute;
+	inset: 0;
+	z-index: 6;
+}
+
+.ars-reader-note {
+	position: absolute;
+	left: 50%;
+	bottom: 16px;
+	transform: translateX(-50%);
+	width: min(560px, calc(100% - 32px));
+	max-height: 48%;
+	display: flex;
+	flex-direction: column;
+	background: var(--ars-reader-page-bg, var(--background-primary));
+	color: var(--ars-reader-page-fg, var(--text-normal));
+	border: 1px solid color-mix(in srgb, var(--ars-reader-page-fg, var(--text-normal)) 22%, transparent);
+	border-radius: 12px;
+	box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
+	animation: ars-reader-note-in 160ms ease-out;
+}
+
+@keyframes ars-reader-note-in {
+	from {
+		opacity: 0;
+		transform: translate(-50%, 10px);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.ars-reader-note {
+		animation: none;
+	}
+}
+
+.ars-reader-note-head {
+	flex: 0 0 auto;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 6px 6px 2px 16px;
+	font-family: var(--ars-reader-ui-font);
+	font-size: var(--font-ui-small);
+	color: color-mix(in srgb, var(--ars-reader-page-fg, var(--text-normal)) 65%, transparent);
+}
+
+.ars-reader-note-title {
+	flex: 1 1 auto;
+	font-weight: 600;
+}
+
+.ars-reader-note-go {
+	height: auto;
+	min-height: 36px;
+	padding: 4px 10px;
+	background: none;
+	border: none;
+	box-shadow: none;
+	color: var(--text-accent);
+	font-size: inherit;
+	cursor: pointer;
+}
+
+.ars-reader-note-close.clickable-icon {
+	width: 40px;
+	height: 40px;
+	justify-content: center;
+	color: inherit;
+}
+
+.ars-reader-note-body {
+	overflow-y: auto;
+	padding: 0 16px 14px;
+	font-family: var(--ars-reader-note-font, var(--ars-reader-font-serif));
+	font-size: 1.02em;
+	line-height: 1.5;
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.ars-reader-note-body p {
+	margin: 0 0 0.6em;
+}
+
+.ars-reader-note-body p:last-child {
+	margin-bottom: 0;
+}
+
+/* Выделенный текст: панель с цветами внизу страницы */
+.ars-reader-selbar,
+.ars-reader-hl-tools {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-family: var(--ars-reader-ui-font);
+}
+
+.ars-reader-selbar {
+	position: absolute;
+	left: 50%;
+	bottom: 14px;
+	z-index: 7;
+	transform: translateX(-50%);
+	max-width: calc(100% - 16px);
+	padding: 6px 8px;
+	border-radius: 999px;
+	background: var(--background-primary);
+	color: var(--text-normal);
+	border: 1px solid var(--background-modifier-border);
+	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
+	animation: ars-reader-hint-in 140ms ease-out;
+}
+
+.ars-reader-hl-tools {
+	flex-wrap: wrap;
+	padding: 4px 12px 12px;
+}
+
+button.ars-reader-swatch {
+	flex: 0 0 34px;
+	width: 34px;
+	height: 34px;
+	min-width: 0;
+	min-height: 0;
+	aspect-ratio: 1;
+	padding: 0;
+	border-radius: 50%;
+	border: 2px solid color-mix(in srgb, var(--ars-reader-swatch) 65%, #000);
+	background: var(--ars-reader-swatch);
+	box-shadow: none;
+	cursor: pointer;
+}
+
+button.ars-reader-swatch.is-current {
+	outline: 2px solid currentColor;
+	outline-offset: 2px;
+}
+
+.ars-reader-selbar-sep {
+	flex: 0 0 1px;
+	align-self: stretch;
+	margin: 2px 2px;
+	background: var(--background-modifier-border);
+}
+
+button.ars-reader-selbar-button {
+	flex: 0 0 auto;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: auto;
+	min-height: 36px;
+	padding: 0 10px;
+	background: none;
+	border: none;
+	border-radius: 999px;
+	box-shadow: none;
+	color: inherit;
+	font-size: var(--font-ui-small);
+	cursor: pointer;
+}
+
+button.ars-reader-selbar-button.is-danger {
+	color: var(--text-error);
+}
+
+.ars-reader-selbar-icon {
+	display: flex;
+}
+
+.ars-reader-selbar-icon svg {
+	width: 18px;
+	height: 18px;
+}
+
+/* На iPhone в панели только значки: подписи — в подсказках */
+.is-phone .ars-reader-selbar .ars-reader-selbar-text {
+	display: none;
+}
+
+.is-phone .ars-reader-selbar button.ars-reader-swatch {
+	flex-basis: 30px;
+	width: 30px;
+	height: 30px;
+}
+
+/* Выделение: слова с полосой его цвета, заметка под ними */
+.ars-reader-hl-quote {
+	padding-left: 10px;
+	border-left: 3px solid var(--ars-reader-swatch);
+	display: -webkit-box;
+	-webkit-line-clamp: 6;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+.ars-reader-hl-text {
+	margin-top: 8px;
+	font-family: var(--ars-reader-ui-font);
+	font-size: var(--font-ui-small);
+	white-space: pre-wrap;
+}
+
+.ars-reader-hl-item .ars-reader-bm-go {
+	border-left: 3px solid var(--ars-reader-swatch);
+	border-radius: 0 var(--radius-s) var(--radius-s) 0;
+}
+
+.ars-reader-hl-item-quote {
+	display: -webkit-box;
+	-webkit-line-clamp: 3;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+	font-size: var(--font-ui-medium);
+	line-height: 1.35;
+}
+
+.ars-reader-hl-item-note {
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+	font-size: var(--font-ui-small);
+	color: var(--text-muted);
+}
+
+/* Заметка к выделению */
+.ars-reader-hl-note-quote {
+	margin-bottom: 10px;
+	padding-left: 10px;
+	border-left: 3px solid var(--background-modifier-border);
+	color: var(--text-muted);
+	display: -webkit-box;
+	-webkit-line-clamp: 4;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+textarea.ars-reader-hl-note-field {
+	width: 100%;
+	min-height: 120px;
+	font-size: 16px;
+	resize: vertical;
+}
+
+/* Выделения в карточке книги: выноска цвета выделения */
+.callout[data-callout="quote"][data-callout-metadata="жёлтый"] {
+	--callout-color: 226, 185, 59;
+}
+
+.callout[data-callout="quote"][data-callout-metadata="зелёный"] {
+	--callout-color: 95, 174, 107;
+}
+
+.callout[data-callout="quote"][data-callout-metadata="синий"] {
+	--callout-color: 79, 143, 216;
+}
+
+.callout[data-callout="quote"][data-callout-metadata="розовый"] {
+	--callout-color: 224, 115, 153;
+}
+
+.callout[data-callout="quote"][data-callout-metadata="фиолетовый"] {
+	--callout-color: 155, 114, 207;
+}
+
+/* Поиск по книге */
+.ars-reader-search-row {
+	display: flex;
+	gap: 8px;
+	margin-bottom: 8px;
+}
+
+/* 16 px: iOS не увеличивает страницу, когда поле в фокусе */
+.ars-reader-search-row input.ars-reader-search-input {
+	flex: 1 1 auto;
+	min-height: 40px;
+	font-size: 16px;
+}
+
+.ars-reader-search-reset {
+	flex: 0 0 auto;
+	min-height: 40px;
+}
+
+.ars-reader-search-status {
+	min-height: 1.4em;
+	margin-bottom: 6px;
+	font-size: var(--font-ui-small);
+}
+
+.ars-reader-search-chapter {
+	margin: 12px 0 4px;
+	font-size: var(--font-ui-smaller);
+	font-weight: 600;
+	color: var(--text-muted);
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+}
+
+.ars-reader-search-hit {
+	display: block;
+	width: 100%;
+	height: auto;
+	min-height: var(--ars-reader-touch);
+	padding: 8px 12px;
+	background: none;
+	border: none;
+	border-radius: var(--radius-s);
+	box-shadow: none;
+	color: var(--text-normal);
+	font-size: var(--font-ui-small);
+	line-height: 1.4;
+	text-align: start;
+	white-space: normal;
+}
+
+.ars-reader-search-hit:hover {
+	background: var(--background-modifier-hover);
+}
+
+.ars-reader-search-hit mark {
+	padding: 0 1px;
+	border-radius: 2px;
+	background: color-mix(in srgb, var(--text-highlight-bg, #ffe066) 85%, transparent);
+	color: inherit;
+}
+
 /* Оглавление и закладки: вкладки в шапке окна */
 .ars-reader-segmented.ars-reader-tabs {
 	justify-content: flex-start;
@@ -689,6 +1019,37 @@ body.is-phone .ars-outline-view .markdown-preview-view {
 	border-color: var(--interactive-accent);
 	background: var(--interactive-accent);
 	color: var(--text-on-accent);
+}
+
+/* Под «Автором»: авторы, что уже есть в библиотеке */
+.ars-book-author-hints {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin-top: -4px;
+}
+
+.ars-book-author-hint-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 8px;
+}
+
+.ars-book-author-hint-label {
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+	overflow-wrap: anywhere;
+}
+
+.ars-book-modal button.ars-book-chip.ars-book-author-hint {
+	min-height: 32px;
+	padding: 0 12px;
+	border-style: dashed;
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 .ars-book-add {
@@ -1721,6 +2082,48 @@ body.ars-no-grain .workspace-leaf-content[data-type="ars-library"] .view-content
 	filter: brightness(0.72);
 }
 
+/* Портрет автора: лицо обычно в верхней трети снимка */
+.ars-lib-cover.is-portrait img {
+	object-position: 50% 28%;
+}
+
+/* Портрета нет — монограмма: инициалы готикой в двойной рамке, цвет пигмента */
+.ars-lib-cover.is-monogram .ars-lib-drawn {
+	justify-content: center;
+}
+
+.ars-lib-monogram {
+	font-family: var(--h2-font, var(--font-text));
+	font-size: 34cqw;
+	line-height: 1;
+	letter-spacing: 0.02em;
+	white-space: nowrap;
+}
+
+/* Страница автора: портрет, число книг и кнопки */
+.ars-lib-author-head {
+	display: flex;
+	align-items: flex-end;
+	gap: 16px;
+	margin: 0 0 20px;
+}
+
+.ars-lib-author-head > .ars-lib-cover {
+	flex: none;
+	width: 104px;
+}
+
+.ars-lib-author-info {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	min-width: 0;
+}
+
+.ars-lib-collection-tools.ars-lib-author-tools {
+	margin: 0;
+}
+
 .ars-lib button.ars-lib-link.ars-lib-back {
 	white-space: nowrap;
 }
@@ -1795,4 +2198,12 @@ body.ars-no-grain .workspace-leaf-content[data-type="ars-library"] .view-content
 
 .is-phone .ars-lib .ars-lib-add > span:last-child {
 	display: none;
+}
+
+.is-phone .ars-lib-author-head {
+	gap: 14px;
+}
+
+.is-phone .ars-lib-author-head > .ars-lib-cover {
+	width: 88px;
 }

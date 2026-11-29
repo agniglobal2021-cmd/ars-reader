@@ -69,6 +69,11 @@ export class Library {
 		return this.plugin.settings;
 	}
 
+	/** The library's authors, for «Автор» of the form. */
+	private authorChoices() {
+		return this.plugin.authors.choices(this.app.vault.getMarkdownFiles().filter((f) => this.cards.isCard(f)));
+	}
+
 	// ── «Добавить книгу» ──
 
 	openAdd(): void {
@@ -76,6 +81,7 @@ export class Library {
 		new BookForm(this.app, {
 			mode: "add",
 			collections: this.cards.collections(),
+			authors: this.authorChoices(),
 			pick: async (file) => {
 				const bytes = new Uint8Array(await file.arrayBuffer());
 				if (!bytes.length) throw new FormMessage("Файл пустой. Если он лежит в iCloud, сначала скачай его в «Файлах».");
@@ -153,6 +159,7 @@ export class Library {
 				coverBlob: cover,
 				fileName: facts.book.name,
 				collections: this.cards.collections(),
+				authors: this.authorChoices(),
 				save: async (r) => {
 					saving = true;
 					const known = this.cards.find(facts.book, facts.fingerprint);
@@ -196,6 +203,7 @@ export class Library {
 			coverUrl: cover ? this.app.vault.getResourcePath(cover) : null,
 			fileName: book?.name,
 			collections: this.cards.collections(),
+			authors: this.authorChoices(),
 			save: async (r) => {
 				await this.fill(card, r, undefined, null, false);
 				saved?.(card, r.fields);

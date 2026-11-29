@@ -42,8 +42,10 @@ export interface ReaderSettings {
 	outlinesFolder: string;
 	/** Book files added with «Добавить книгу»: «Автор — Название.epub». */
 	booksFolder: string;
-	/** Covers: «Автор — Название (обложка).jpg». */
+	/** Covers: «Автор — Название (обложка).jpg», and portraits: «Имя (портрет).jpg». */
 	coversFolder: string;
+	/** Author cards: «Имя», with the portrait and other spellings of the name. */
+	authorsFolder: string;
 	/** Where the outline opens. */
 	outlinePlace: OutlinePlace;
 	/** The library's note: Читальня shows its dashboard there. */
@@ -69,6 +71,7 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
 	outlinesFolder: "03 Resources/Литература/Конспекты",
 	booksFolder: "06 Other/Books",
 	coversFolder: "06 Other/Archive/Files",
+	authorsFolder: "03 Resources/Литература/Авторы",
 	outlinePlace: "sidebar",
 	libraryNote: "01 Permanent Notes/009 Библиотека.md",
 	journalFolder: "06 Other/Журнал чтения",
@@ -118,6 +121,7 @@ export function clampSettings(s: ReaderSettings): ReaderSettings {
 		outlinesFolder: folder(s.outlinesFolder, DEFAULT_SETTINGS.outlinesFolder),
 		booksFolder: folder(s.booksFolder, DEFAULT_SETTINGS.booksFolder),
 		coversFolder: folder(s.coversFolder, DEFAULT_SETTINGS.coversFolder),
+		authorsFolder: folder(s.authorsFolder, DEFAULT_SETTINGS.authorsFolder),
 		outlinePlace: s.outlinePlace === "beside" ? "beside" : "sidebar",
 		libraryNote: notePath(s.libraryNote) || DEFAULT_SETTINGS.libraryNote,
 		journalFolder: folder(s.journalFolder, DEFAULT_SETTINGS.journalFolder),

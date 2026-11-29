@@ -388,7 +388,7 @@ const list = await lastModal((m) => ({
 	active: m.querySelector(".ars-reader-tab.is-active")?.dataset.tab,
 	rows: [...m.querySelectorAll(".ars-reader-bm-label")].map((r) => r.textContent),
 }));
-check("«Закладки» beside «Оглавление», with the bookmark", list.tabs.join("|") === "Оглавление|Закладки1" && list.active === "bookmarks" && list.rows.length === 1 && list.rows[0] === line?.[1], JSON.stringify(list));
+check("«Закладки» beside «Оглавление», with the bookmark", list.tabs.join("|") === "Оглавление|Закладки1|Выделения" && list.active === "bookmarks" && list.rows.length === 1 && list.rows[0] === line?.[1], JSON.stringify(list));
 await p.screenshot({ path: join(out, "obsidian-bookmarks-list.png") });
 await lastModal((m) => m.querySelector(".ars-reader-bm-go").click());
 await p.waitForTimeout(900);
@@ -428,6 +428,126 @@ await p.evaluate(() => app.workspace.activeLeaf.view.containerEl.querySelector("
 await p.waitForTimeout(400);
 rd = await reader();
 check("the button on a page with a bookmark takes it off", !rd.marked && !rd.ribbon && !/Закладки/.test(rd.card), JSON.stringify(rd));
+
+// ── Footnotes, search and highlights in the open book ──
+const bookDoc = "app.workspace.activeLeaf.view.core.view.renderer.getContents()[0].doc";
+await p.evaluate(async () => {
+	const v = app.workspace.activeLeaf.view;
+	const ch1 = v.core.book.toc.find((t) => t.label.trim() === "Глава 1");
+	await v.core.goTo(ch1.href);
+});
+await p.waitForTimeout(900);
+await p.evaluate(new Function(`${bookDoc}.querySelector("#r1").click()`));
+await p.waitForTimeout(600);
+const footnote = await p.evaluate(() => {
+	const el = app.workspace.activeLeaf.view.contentEl.querySelector(".ars-reader-note");
+	return el ? { title: el.querySelector(".ars-reader-note-title")?.textContent, body: el.querySelector(".ars-reader-note-body")?.textContent } : null;
+});
+check("a footnote's mark: the note in a window over the page", footnote?.title === "Сноска 1" && footnote.body === "Первая сноска: курсив и жирный.", JSON.stringify(footnote));
+await p.screenshot({ path: join(out, "obsidian-footnote.png") });
+await p.evaluate(() => app.workspace.activeLeaf.view.contentEl.querySelector(".ars-reader-note-close").click());
+check("…✕ closes it", await p.evaluate(() => !app.workspace.activeLeaf.view.contentEl.querySelector(".ars-reader-note")));
+
+// «Поиск по книге»: the button in the book's header, the matches, a tap goes there
+await p.evaluate(() => app.workspace.activeLeaf.view.containerEl.querySelector('.view-action[aria-label="Поиск по книге"]').click());
+await p.waitForTimeout(200);
+await lastModal((m) => {
+	const input = m.querySelector(".ars-reader-search-input");
+	input.value = "третьей главе";
+	input.dispatchEvent(new Event("input"));
+});
+await p.waitForTimeout(1500);
+const found = await lastModal((m) => ({
+	title: m.querySelector(".modal-title")?.textContent,
+	status: m.querySelector(".ars-reader-search-status")?.textContent,
+	chapters: [...m.querySelectorAll(".ars-reader-search-chapter")].map((c) => c.textContent),
+	hits: [...m.querySelectorAll(".ars-reader-search-hit")].map((h) => h.querySelector("mark")?.textContent),
+}));
+check("«Поиск по книге»: the matches by chapter, the found words marked", found.title === "Поиск по книге" && found.status === "Нашлось: 1 место" && found.chapters.join() === "Глава 1" && found.hits.join() === "третьей главе", JSON.stringify(found));
+await p.screenshot({ path: join(out, "obsidian-search.png") });
+await lastModal((m) => m.querySelector(".ars-reader-search-hit").click());
+await p.waitForTimeout(900);
+const afterSearch = await p.evaluate(() => ({
+	modal: !!document.querySelector(".modal-container .ars-reader-search-modal"),
+	status: app.workspace.activeLeaf.view.contentEl.querySelector(".ars-reader-status")?.textContent ?? "",
+}));
+check("…a tap on a match closes the window and goes there", !afterSearch.modal && afterSearch.status.startsWith("Глава 1"), JSON.stringify(afterSearch));
+
+// Highlights: select words, pick a colour; the callout in the card; a tap on it, a note; the list
+await p.evaluate(new Function(`
+	const doc = ${bookDoc};
+	const p = doc.querySelector("#with-notes");
+	const walker = doc.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+	const texts = [];
+	for (let n = walker.nextNode(); n; n = walker.nextNode()) texts.push(n);
+	const r = doc.createRange();
+	r.setStart(texts[0], 0);
+	r.setEnd(texts[0], texts[0].length);
+	const sel = doc.getSelection();
+	sel.removeAllRanges();
+	sel.addRange(r);
+`));
+await p.waitForTimeout(700);
+const bar = await p.evaluate(() => {
+	const b = app.workspace.activeLeaf.view.contentEl.querySelector(".ars-reader-selbar");
+	return b ? [...b.querySelectorAll("button")].map((x) => x.getAttribute("aria-label")) : null;
+});
+check("selected words: a bar with the colours, «Заметка» and «Копировать»", bar?.length === 7 && bar[0] === "Цвет: жёлтый" && bar.includes("Заметка") && bar.includes("Копировать"), JSON.stringify(bar));
+await p.screenshot({ path: join(out, "obsidian-selection.png") });
+await p.evaluate(() => app.workspace.activeLeaf.view.contentEl.querySelector('.ars-reader-selbar [data-color="зелёный"]').click());
+await p.waitForTimeout(700);
+let card = await p.evaluate(() => app.vault.getFileByPath(window.__card).data);
+check("a colour: the words go into the card, a callout under «## Выделения»", /^## Выделения$/m.test(card) && /^> \[!quote\|зелёный\] \[Глава 1 · \d+%\]\(obsidian:\/\/ars-reader\?book=[0-9a-f]+&at=epubcfi/m.test(card) && /^> Здесь первая сноска$/m.test(card), card);
+check("…the bar goes and the words are coloured on the page", await p.evaluate(new Function(`
+	const v = app.workspace.activeLeaf.view;
+	const svg = v.core.view.renderer.getContents()[0].overlayer?.element;
+	return !v.contentEl.querySelector(".ars-reader-selbar") && !!svg && svg.querySelectorAll("g[fill='#5fae6b'] rect").length > 0;
+`)));
+await p.evaluate(new Function(`
+	const c = app.workspace.activeLeaf.view.core.view.renderer.getContents()[0];
+	const r = c.overlayer.element.querySelector("g[fill='#5fae6b'] rect");
+	const x = Number(r.getAttribute("x")) + Number(r.getAttribute("width")) / 2;
+	const y = Number(r.getAttribute("y")) + Number(r.getAttribute("height")) / 2;
+	c.doc.documentElement.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: x, clientY: y }));
+`));
+await p.waitForTimeout(400);
+const panel = await p.evaluate(() => {
+	const el = app.workspace.activeLeaf.view.contentEl.querySelector(".ars-reader-hl");
+	return el ? { quote: el.querySelector(".ars-reader-hl-quote")?.textContent, buttons: [...el.querySelectorAll(".ars-reader-selbar-button")].map((b) => b.getAttribute("aria-label")), current: el.querySelector(".ars-reader-swatch.is-current")?.dataset.color } : null;
+});
+check("a tap on the highlight: its words, its colour, «Заметка», «Копировать», «Удалить»", panel?.quote === "Здесь первая сноска" && panel.current === "зелёный" && panel.buttons.join("|") === "Заметка|Копировать|Удалить", JSON.stringify(panel));
+await p.screenshot({ path: join(out, "obsidian-highlight.png") });
+await p.evaluate(() => app.workspace.activeLeaf.view.contentEl.querySelector('.ars-reader-hl [aria-label="Заметка"]').click());
+await p.waitForTimeout(200);
+await lastModal((m) => {
+	m.querySelector("textarea").value = "Сноски окошком — проверить на iPad.";
+	[...m.querySelectorAll("button")].find((b) => b.textContent === "Сохранить").click();
+});
+await p.waitForTimeout(700);
+card = await p.evaluate(() => app.vault.getFileByPath(window.__card).data);
+check("«Заметка»: the note in the callout, after an empty line", /^> Здесь первая сноска\n>\n> Сноски окошком — проверить на iPad\.$/m.test(card), card);
+check("…and a dot after the words on the page", await p.evaluate(new Function(`
+	return app.workspace.activeLeaf.view.core.view.renderer.getContents()[0].overlayer.element.querySelectorAll("circle").length === 1;
+`)));
+await p.evaluate(() => app.workspace.activeLeaf.view.openToc("highlights"));
+await p.waitForTimeout(300);
+const hlList = await lastModal((m) => ({
+	tabs: [...m.querySelectorAll(".ars-reader-tab")].map((t) => t.textContent),
+	items: [...m.querySelectorAll(".ars-reader-hl-item")].map((i) => `${i.querySelector(".ars-reader-hl-item-quote")?.textContent} / ${i.querySelector(".ars-reader-hl-item-note")?.textContent}`),
+}));
+check("«Выделения» beside «Оглавление» and «Закладки», with the note", hlList.tabs.join("|") === "Оглавление|Закладки|Выделения1" && hlList.items.join() === "Здесь первая сноска / Сноски окошком — проверить на iPad.", JSON.stringify(hlList));
+await p.screenshot({ path: join(out, "obsidian-highlights-list.png") });
+await lastModal((m) => m.querySelector(".ars-reader-hl-item .ars-reader-bm-remove").click());
+await p.waitForTimeout(200);
+const askDelete = await lastModal((m) => ({ title: m.querySelector(".modal-title")?.textContent, text: m.querySelector(".modal-content")?.textContent }));
+check("a highlight with a note asks before it goes", askDelete.title === "Удалить выделение" && /Сноски окошком/.test(askDelete.text ?? ""), JSON.stringify(askDelete));
+await lastModal((m) => m.querySelector(".ars-dialog-buttons .mod-warning").click());
+await p.waitForTimeout(800);
+card = await p.evaluate(() => app.vault.getFileByPath(window.__card).data);
+check("…out of the card, the heading with it, off the page", !/Выделения/.test(card) && await p.evaluate(new Function(`
+	return app.workspace.activeLeaf.view.core.view.renderer.getContents()[0].overlayer.element.querySelectorAll("g[fill='#5fae6b'] rect").length === 0;
+`)), card);
+await p.evaluate(() => document.querySelectorAll(".modal-container").forEach((m) => m.remove()));
 
 // ── Collections and deleting, through the dashboard's own buttons and menus ──
 const NOT_OPENED = "03 Resources/Литература/Книги/Иван Иванов — Не открытая.md";
@@ -569,6 +689,108 @@ page = await lib();
 check("…opens the author's page", page.title === "Пётр Петров" && page.books.join("|") === "Третья", JSON.stringify(page));
 await chipTap("Все");
 await p.waitForTimeout(150);
+
+// ── Author cards: each author has one, «Автор» links to it, the portrait from the dashboard ──
+const AUTHORS_DIR = "03 Resources/Литература/Авторы";
+const authorCards = () => p.evaluate((dir) => app.vault.getMarkdownFiles().filter((f) => f.path.startsWith(`${dir}/`)).map((f) => f.basename).sort(), AUTHORS_DIR);
+await p.evaluate(async () => {
+	await plugin.migrateCards();
+	await new Promise((r) => setTimeout(r, 300));
+});
+let made = await authorCards();
+check("every author of the library gets a card", ["Иван Иванов", "Пётр Петров", "Тест Тестов"].every((n) => made.includes(n)), made.join("|"));
+check("«Автор» of the books links to the cards", JSON.stringify((await fmOf(NOT_OPENED))?.["Автор"]) === JSON.stringify(["[[Иван Иванов]]"])
+	&& JSON.stringify((await fmOf(THIRD))?.["Автор"]) === JSON.stringify(["[[Пётр Петров]]"]), JSON.stringify([(await fmOf(NOT_OPENED))?.["Автор"], (await fmOf(THIRD))?.["Автор"]]));
+check("…and says so once", (await p.evaluate(() => window.__notices)).some((n) => /у авторов теперь свои карточки/.test(n)));
+await p.evaluate(() => plugin.migrateCards());
+await p.waitForTimeout(300);
+check("again, nothing is made twice", JSON.stringify(await authorCards()) === JSON.stringify(made), (await authorCards()).join("|"));
+await chipTap("Авторы");
+await p.waitForTimeout(400);
+const linkedTiles = await p.evaluate(() => [...app.workspace.getLeavesOfType("ars-library")[0].view.contentEl.querySelectorAll(".ars-lib-authors .ars-lib-book")]
+	.map((t) => `${t.classList.contains("ars-lib-folder") ? "папка " : ""}${t.querySelector(".ars-lib-book-title")?.textContent}`));
+check("the authors read the same through the links", linkedTiles.join("|") === "папка Иван Иванов|Пётр Петров|Тест Тестов", linkedTiles.join("|"));
+items = await bookMenu("Третья");
+check("among the authors, a book's menu offers its author's portrait", items?.includes("Портрет автора…"), JSON.stringify(items));
+await p.evaluate(() => document.body.click());
+
+// A portrait, as the picker would give it
+const setPortrait = (hue) => p.evaluate(async (hue) => {
+	const c = document.createElement("canvas");
+	c.width = 120;
+	c.height = 180;
+	const g = c.getContext("2d");
+	g.fillStyle = `hsl(${hue} 40% 40%)`;
+	g.fillRect(0, 0, 120, 180);
+	const blob = await new Promise((r) => c.toBlob(r, "image/png"));
+	await app.workspace.getLeavesOfType("ars-library")[0].view.setPortrait("Иван Иванов", blob);
+	await new Promise((r) => setTimeout(r, 500));
+	const card = app.vault.getFileByPath("03 Resources/Литература/Авторы/Иван Иванов.md");
+	return { fm: card?.fm, text: card?.data, pictures: app.vault.getFiles().filter((f) => f.name.includes("(портрет)")).map((f) => f.path) };
+}, hue);
+let portrait = await setPortrait(20);
+check("a portrait: a picture beside the covers, «Портрет» in the author's card and the picture on top of it",
+	JSON.stringify(portrait.pictures) === JSON.stringify(["06 Other/Archive/Files/Иван Иванов (портрет).jpg"])
+	&& /^\[\[Иван Иванов \(портрет\)/.test(portrait.fm?.["Портрет"] ?? "") && /^!\[\[Иван Иванов \(портрет\)/.test(portrait.text ?? ""), JSON.stringify(portrait));
+check("…and the notice says where it went", (await p.evaluate(() => window.__notices)).some((n) => /портрет «Иван Иванов» на месте/.test(n)));
+portrait = await setPortrait(200);
+check("another portrait replaces the picture in its place", portrait.pictures.length === 1 && (portrait.text?.match(/портрет/g) ?? []).length === 1, JSON.stringify(portrait));
+const tile = await p.evaluate(() => {
+	const v = app.workspace.getLeavesOfType("ars-library")[0].view;
+	// The stand-in's addresses do not load: the initials stand for the picture, as they would for a broken one
+	const f = v.contentEl.querySelector('.ars-lib-folder.has-portrait[data-author="Иван Иванов"]');
+	return f ? (f.querySelector(".is-layer-0.is-portrait") ? "has portrait" : "no portrait") : "no folder";
+});
+check("the author's folder wears the portrait", tile === "has portrait", tile);
+await p.screenshot({ path: join(out, "obsidian-author-portrait.png") });
+await p.evaluate(() => app.workspace.getLeavesOfType("ars-library")[0].view.contentEl.querySelector('.ars-lib-folder[data-author="Иван Иванов"]')
+	.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 20 })));
+items = await p.evaluate(() => window.__menus.at(-1).items.map((i) => i.title));
+check("a long press on an author: open, portrait, the author's card", JSON.stringify(items) === JSON.stringify(["Открыть", "Портрет…", "Карточка автора"]), JSON.stringify(items));
+await tapItem("Открыть");
+await p.waitForTimeout(200);
+const head = await p.evaluate(() => [...app.workspace.getLeavesOfType("ars-library")[0].view.contentEl.querySelectorAll(".ars-lib-author-head button")].map((b) => b.textContent));
+check("the author's page: «Сменить портрет» and «Карточка автора»", head.join("|") === "Сменить портрет|Карточка автора", head.join("|"));
+await p.evaluate(() => app.workspace.getLeavesOfType("ars-library")[0].view.contentEl.querySelector('.ars-lib-author-head [data-action="card"]').click());
+await p.waitForTimeout(300);
+const opened = await p.evaluate(() => app.workspace.activeLeaf?.view?.file?.path ?? null);
+check("«Карточка автора» opens the author's note", opened === `${AUTHORS_DIR}/Иван Иванов.md`, opened);
+await p.evaluate(async () => {
+	const leaf = app.workspace.getLeavesOfType("ars-library")[0];
+	app.workspace.setActiveLeaf(leaf);
+	await app.workspace.revealLeaf(leaf);
+});
+await chipTap("Все");
+await p.waitForTimeout(300);
+
+// «Данные книги»: the library's authors under «Автор»
+items = await bookMenu("Вторая");
+await tapItem("Данные книги");
+await p.waitForTimeout(400);
+const hint = (value) => inModal((m, type, tick, button, rows, row, value) => {
+	const input = [...m.querySelectorAll(".ars-book-field")].find((f) => f.textContent.startsWith("Автор")).querySelector("input");
+	type(input, value);
+	return [...m.querySelectorAll(".ars-book-author-hint-row")].map((r) => [...r.children].map((c) => c.textContent).join(" "));
+}, value);
+let hints = await hint("Иван Иванов, тес");
+check("the form: an author as you type, from the library", JSON.stringify(hints) === JSON.stringify(["Уже в библиотеке: Тест Тестов"]), JSON.stringify(hints));
+await inModal((m) => m.querySelector(".ars-book-author-hint").click());
+const field = () => inModal((m) => [...m.querySelectorAll(".ars-book-field")].find((f) => f.textContent.startsWith("Автор")).querySelector("input").value);
+check("…a tap puts the name in", (await field()) === "Иван Иванов, Тест Тестов", await field());
+hints = await hint("И. Иванов, Тест Тестов, Мария Новикова");
+check("the form: a name written another way, and the author it most likely is", JSON.stringify(hints) === JSON.stringify(["«И. Иванов» — это Иван Иванов"]), JSON.stringify(hints));
+await p.screenshot({ path: join(out, "obsidian-form-authors.png") });
+await inModal((m) => m.querySelector(".ars-book-author-hint").click());
+check("…and a tap makes it that author", (await field()) === "Иван Иванов, Тест Тестов, Мария Новикова", await field());
+await inModal((m, type, tick, button) => button("Сохранить").click());
+await p.waitForTimeout(900);
+const second = await p.evaluate(() => {
+	const f = app.vault.getMarkdownFiles().find((x) => x.fm?.["Название"] === "Вторая");
+	return { path: f?.path, author: f?.fm?.["Автор"] };
+});
+check("saved: «Автор» links to the cards, a new author gets one", JSON.stringify(second.author) === JSON.stringify(["[[Иван Иванов]]", "[[Тест Тестов]]", "[[Мария Новикова]]"])
+	&& (await authorCards()).includes("Мария Новикова"), JSON.stringify([second, await authorCards()]));
+check("…the card's name from plain names", second.path === "03 Resources/Литература/Книги/Иван Иванов и др. — Вторая.md", second.path);
 
 // Deleting a book: the outline only when asked
 items = await bookMenu("Третья");

@@ -12,6 +12,8 @@ export interface ConfirmOptions {
 	warning?: boolean;
 	/** Does it. Throws when it could not: the dialog stays and says why. */
 	run(): Promise<void>;
+	/** The dialog is gone, done or not. */
+	onClose?(): void;
 }
 
 /** «Точно?» for fingers: the text, «Отмена», and the button that does it. */
@@ -64,5 +66,6 @@ export class ConfirmModal extends Modal {
 
 	onClose(): void {
 		this.contentEl.empty();
+		this.opts.onClose?.();
 	}
 }

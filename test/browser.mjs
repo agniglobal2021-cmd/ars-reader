@@ -106,6 +106,40 @@ const shot = (p, name) => p.screenshot({ path: join(out, `${name}.png`) });
 	s = await H(p, "step", "next", 2);
 	check("epub: next reaches chapter 1", s.last?.label === "Глава 1", JSON.stringify(s.last));
 	await shot(p, "2-ipad-landscape-spread");
+
+	// Footnotes in a window: an EPUB 3 note, a converted book's note at the end, an ordinary link
+	let tap = await H(p, "tapLink", "#r1");
+	check("footnote: an EPUB 3 note opens in a window, the page stays", tap?.notes.length === 1 && tap.notes[0].text === "Первая сноска: курсив и жирный." && tap.notes[0].label === "1" && !tap.moved, JSON.stringify(tap));
+	check("footnote: only harmless markup comes along", /<i>курсив<\/i>/.test(tap?.notes[0]?.html ?? "") && !/script|img|onerror/i.test(tap?.notes[0]?.html ?? ""), tap?.notes[0]?.html);
+	tap = await H(p, "tapLink", "#r2");
+	check("footnote: a converted book's note from the end of the book, its own number dropped", tap?.notes.length === 2 && tap.notes[1].text === "Вторая сноска — в конце книги." && tap.notes[1].label === "2" && !tap.moved, JSON.stringify(tap?.notes));
+	tap = await H(p, "tapLink", "#ch3link");
+	check("footnote: an ordinary link still goes where it points", tap?.notes.length === 2 && tap.moved && tap.label === "Глава 3", JSON.stringify(tap));
+	check("footnote: nothing of a note ran", (await H(p, "pwned")).length === 0, JSON.stringify(await H(p, "pwned")));
+
+	// Search: chapter by chapter, any case; a match goes to its page
+	const phrase = await H(p, "searchBook", "третьей главе");
+	check("search: a phrase, once, in its chapter", phrase.length === 1 && phrase[0].label === "Глава 1" && phrase[0].hits.length === 1 && phrase[0].hits[0].match === "третьей главе", JSON.stringify(phrase));
+	const many = await H(p, "searchBook", "КОЛОКОЛ");
+	check("search: any case, chapter by chapter", many.length >= 3 && many.every((g) => g.hits.length && g.hits.every((h) => /колокол/i.test(h.match))), JSON.stringify(many.map((g) => `${g.label}:${g.hits.length}`)));
+	s = await H(p, "goToPlace", phrase[0]?.hits[0]?.cfi);
+	check("search: a match goes to its page", s.last?.label === "Глава 1", JSON.stringify(s.last));
+	await H(p, "goTo", "Глава 1");
+
+	// Highlights: the selection is told with its place; highlights are drawn, tapped, drawn again
+	check("search: the outlines go when the search is cleared", (await H(p, "clearSearch")).rects === 0);
+	const sel = await H(p, "selectIn", "#with-notes");
+	check("highlight: selected words reach the reader with their place", !!sel && sel.text.startsWith("Здесь первая сноска") && /^epubcfi\(.+,\/1:0,.+:\d+\)$/.test(sel.cfi), JSON.stringify(sel));
+	let drawn = await H(p, "setMarks", [{ cfi: sel?.cfi, color: "#e2b93b", note: true }]);
+	check("highlight: drawn over the words, with a dot for its note", drawn.rects > 0 && drawn.dots === 1, JSON.stringify(drawn));
+	await shot(p, "3b-highlight");
+	check("highlight: a tap on it is told with its place", (await H(p, "tapMark")) === sel?.cfi);
+	await H(p, "goTo", "Глава 3");
+	await H(p, "goTo", "Глава 1");
+	drawn = await H(p, "marksDrawn");
+	check("highlight: drawn again when its chapter comes back", drawn.rects > 0 && drawn.dots === 1, JSON.stringify(drawn));
+	drawn = await H(p, "setMarks", []);
+	check("highlight: taken off the page", drawn.rects === 0 && drawn.dots === 0, JSON.stringify(drawn));
 	s = await H(p, "goTo", "Глава 3");
 	check("epub: toc jump to chapter 3", s.last?.label === "Глава 3", JSON.stringify(s.last));
 	check("epub: minutes left in chapter", (s.last?.sectionLeft ?? 0) > 0, JSON.stringify(s.last));
@@ -236,6 +270,9 @@ const shot = (p, name) => p.screenshot({ path: join(out, `${name}.png`) });
 	const fb2Info = await H(p, "docInfo");
 	check("fb2: javascript: link disarmed", fb2Info.fb2Href === null, String(fb2Info.fb2Href));
 	check("fb2: no script ran", (await H(p, "pwned")).length === 0);
+	await H(p, "goTo", "Часть первая");
+	const fbNote = await H(p, "tapLink", 'a[href="#n1"]');
+	check("footnote: an FB2 note in a window, the number of its title dropped", fbNote?.notes.at(-1)?.text === "Текст сноски." && fbNote.notes.at(-1).label === "1" && !fbNote.moved, JSON.stringify(fbNote));
 	s = await H(p, "open", FBZ, "Записки в архиве.fb2.zip");
 	check("fb2.zip: opens", s.title === "Записки на полях", String(s.title));
 	s = await H(p, "open", CBZ, "Комикс.cbz");
@@ -396,6 +433,10 @@ async function pinch(p, at, from, to, { steps = 12, every = 16 } = {}) {
 	check("pdf: next page", s.last.fraction > before, `${before} → ${s.last.fraction}`);
 	info = (await H(p, "pdfInfo")).filter((d) => d.visible && d.canvas);
 	check("pdf: a spread of two pages in landscape", info.length === 2, JSON.stringify(info));
+	const pdfHits = await H(p, "searchBook", "page 5");
+	check("search: the words of PDF pages, with the chapter", pdfHits.length === 1 && pdfHits[0].hits.length === 1 && pdfHits[0].label === "Часть 2.1", JSON.stringify(pdfHits));
+	s = await H(p, "goToPlace", pdfHits[0]?.hits[0]?.cfi);
+	check("search: a PDF match goes to its page", s.last?.section === 4, JSON.stringify(s.last));
 	s = await H(p, "open", PDF, "Пробный.pdf", {}, "epubcfi(/6/10)");
 	check("pdf: reopens at the saved page", s.last?.section === 4, JSON.stringify(s.last));
 	const pdfTrip = await H(p, "bookmarkTrip");

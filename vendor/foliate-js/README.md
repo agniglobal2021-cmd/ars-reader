@@ -32,11 +32,14 @@ Only the modules the reader uses are copied. Changes against upstream:
   finger and glides on; pulled past an edge it turns (unless `drag="off"`). The zoom is kept from
   page to page, each new page starting at its top; the `zoomed` attribute is set meanwhile, and
   the curl waits until the page is back to its size.
+- `paginator.js`: a long press and a selection belong to iOS: a finger held still before it moves,
+  or one moving while words are selected, neither curls the page nor slides it, so the selection
+  can be made and its handles moved.
 - `fb2.js`: the metadata also carries `publishYear` and `isbn` from `publish-info` (the paper
   edition). The cover is taken only from a picture inside the book (`data:`), never fetched from
   an address the book names.
 
-Types: `view.d.ts`, `tags.d.ts` and `epubcfi.d.ts` are ours, for the parts the reader uses.
+Types: `view.d.ts`, `tags.d.ts`, `epubcfi.d.ts` and `overlayer.d.ts` are ours, for the parts the reader uses.
 
 Scripts in books are blocked outside this folder, in `src/sanitize.ts`: every section passes
 through it before it is shown, whatever the format.

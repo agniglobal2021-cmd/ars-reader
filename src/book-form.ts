@@ -1,4 +1,5 @@
 import { Modal, Platform, setIcon, type App } from "obsidian";
+import { authorSegments, replaceSegment, sameAuthors, segmentAt, suggestAuthors, type AuthorChoice, type Segment } from "./author-hints";
 import { FormMessage } from "./book-file";
 import type { BookFields, Field } from "./card";
 import { STATUS, STATUSES, yearOf, type Status } from "./props";
@@ -31,6 +32,8 @@ export interface FormOptions {
 	fileName?: string;
 	/** Every collection in the library, for the buttons. */
 	collections: string[];
+	/** Authors already in the library: offered under «Автор», so one person keeps one name. */
+	authors?: AuthorChoice[];
 	/** «Добавить книгу»: reads the chosen file. Throws FormMessage when the file cannot be added. */
 	pick?(file: File): Promise<Picked>;
 	/** Writes everything. Throws when it could not; the form then stays open. */
@@ -75,6 +78,7 @@ export class BookForm extends Modal {
 		cover: HTMLElement;
 		title: HTMLInputElement;
 		author: HTMLInputElement;
+		authorHints: HTMLElement;
 		year: HTMLInputElement;
 		language: HTMLInputElement;
 		publisher: HTMLInputElement;
@@ -147,13 +151,25 @@ export class BookForm extends Modal {
 		};
 		const title = input(right, "Название", { autocapitalize: "sentences", spellcheck: "true" });
 		const author = input(right, "Автор", { autocapitalize: "words", placeholder: "Несколько — через запятую" });
+		const authorHints = right.createDiv({ cls: "ars-book-author-hints" });
+		authorHints.hide();
 		const row = right.createDiv({ cls: "ars-book-row" });
 		// Without a picture the cover shows the title and the author as you type them
-		const redraw = () => {
-			if (!this.chosenCover && !this.bookCover && !this.opts.coverUrl) this.renderCover();
-		};
+		const redraw = () => this.redrawPlaceholder();
 		title.addEventListener("input", redraw);
 		author.addEventListener("input", redraw);
+		// The known authors as you type; the caret moves to another author by a tap or the arrows
+		const hints = () => this.renderAuthorHints(true);
+		author.addEventListener("input", hints);
+		author.addEventListener("focus", hints);
+		author.addEventListener("click", hints);
+		author.addEventListener("keyup", (e) => {
+			if (/^(?:Arrow|Home|End)/.test(e.key)) hints();
+		});
+		// Later than the tap on a hint, which comes after the field lets go
+		author.addEventListener("blur", () => window.setTimeout(() => {
+			if (this.els && author.ownerDocument.activeElement !== author) this.renderAuthorHints(false);
+		}, 250));
 		const year = input(row, "Год", { inputmode: "numeric", maxlength: "16" });
 		const language = input(row, "Язык", { maxlength: "16", placeholder: "ru" });
 		const publisher = input(main, "Издательство", { autocapitalize: "words" });
@@ -209,7 +225,7 @@ export class BookForm extends Modal {
 		const save = buttons.createEl("button", { cls: "mod-cta", text: mode === "add" ? "Добавить" : "Сохранить", attr: { type: "button" } });
 		save.addEventListener("click", () => void this.submit());
 
-		this.els = { pick, pickButton, pickNote, error, main, cover, title, author, year, language, publisher, ISBN, status, chips, annotation, file, save };
+		this.els = { pick, pickButton, pickNote, error, main, cover, title, author, authorHints, year, language, publisher, ISBN, status, chips, annotation, file, save };
 		this.fill();
 		main.toggle(mode !== "add");
 		save.disabled = mode === "add";
@@ -231,6 +247,57 @@ export class BookForm extends Modal {
 		this.renderStatus();
 		this.renderChips();
 		this.renderCover();
+		this.renderAuthorHints(false);
+	}
+
+	private redrawPlaceholder(): void {
+		if (!this.chosenCover && !this.bookCover && !this.opts.coverUrl) this.renderCover();
+	}
+
+	/**
+	 * While you type an author: the known ones it may be. For every other author of the field (one
+	 * from the file, say): the known author it most likely is, written another way.
+	 */
+	private renderAuthorHints(typing: boolean): void {
+		const box = this.els.authorHints;
+		box.empty();
+		const known = this.opts.authors ?? [];
+		const input = this.els.author;
+		const value = input.value;
+		const segs = authorSegments(value).filter((s) => s.text);
+		const same = (a: Segment, b: Segment | null) => !!b && a.start === b.start && a.end === b.end;
+		const taken = (except: Segment | null) => segs.filter((s) => !same(s, except)).map((s) => s.text);
+		const active = typing && known.length ? segmentAt(value, input.selectionStart ?? value.length) : null;
+		if (active?.text) {
+			const found = suggestAuthors(active.text, known, taken(active));
+			if (found.length) this.hintRow("Уже в библиотеке:", found, active);
+		}
+		for (const s of segs) {
+			if (same(s, active)) continue;
+			const found = sameAuthors(s.text, known, taken(s));
+			if (found.length) this.hintRow(`«${s.text}» — это`, found, s);
+		}
+		box.toggle(box.childElementCount > 0);
+	}
+
+	private hintRow(label: string, authors: AuthorChoice[], seg: Segment): void {
+		const row = this.els.authorHints.createDiv({ cls: "ars-book-author-hint-row" });
+		row.createSpan({ cls: "ars-book-author-hint-label", text: label });
+		for (const a of authors) {
+			const b = row.createEl("button", { cls: "ars-book-chip ars-book-author-hint", text: a.name, attr: { type: "button" } });
+			if (a.aliases.length) b.setAttr("title", `Ещё пишется: ${a.aliases.join(", ")}`);
+			b.addEventListener("click", () => this.useAuthor(seg, a.name));
+		}
+	}
+
+	/** A known author instead of what the field had at that place. */
+	private useAuthor(seg: Segment, name: string): void {
+		const input = this.els.author;
+		const r = replaceSegment(input.value, seg, name);
+		input.value = r.value;
+		if (input.ownerDocument.activeElement === input) input.setSelectionRange(r.caret, r.caret);
+		this.renderAuthorHints(false);
+		this.redrawPlaceholder();
 	}
 
 	/** What the fields say now. */

@@ -2,7 +2,7 @@
 // are the truth: the dashboard only arranges them.
 
 import type { App, TFile } from "obsidian";
-import { authorNames, groupAuthors } from "./authors";
+import { authorName, authorNames, groupAuthors } from "./authors";
 import type { Cards } from "./card";
 import { sameName, tidy } from "./collections";
 import type { Logged } from "./journal";
@@ -40,7 +40,11 @@ export function sessionTime(date: string, time: string): number {
 }
 
 /** Every card of the library. */
-export function collectBooks(app: App, cards: Cards, logged: Logged[], coverUrl: (f: TFile) => string): Entry[] {
+/**
+ * Every card of the library. `canon`: the name an author goes by in the library, for another
+ * spelling of it (the author card's «aliases»).
+ */
+export function collectBooks(app: App, cards: Cards, logged: Logged[], coverUrl: (f: TFile) => string, canon: (name: string) => string = (n) => n): Entry[] {
 	const last = new Map<string, number>();
 	for (const { session, card } of logged) {
 		if (!card) continue;
@@ -52,7 +56,7 @@ export function collectBooks(app: App, cards: Cards, logged: Logged[], coverUrl:
 		if (!cards.isCard(card)) continue;
 		const fm = app.metadataCache.getFileCache(card)?.frontmatter;
 		const title = cards.title(card);
-		const authors = authorNames(list(get(fm, "author")));
+		const authors = authorNames(list(get(fm, "author")).map(authorName)).map(canon);
 		const author = authors.join(", ");
 		const coverFile = cards.cover(card);
 		const book = cards.linkedBook(card);

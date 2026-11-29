@@ -27,6 +27,9 @@ const state = {
 	relocations: [] as Reloc[],
 	chrome: 0,
 	links: [] as string[],
+	notes: [] as { label: string; text: string; html: string; href: string }[],
+	selections: [] as ({ cfi: string; text: string } | null)[],
+	tapped: [] as string[],
 	settings: { ...DEFAULT_SETTINGS } as ReaderSettings,
 	theme: "light" as ThemeName,
 };
@@ -80,6 +83,9 @@ async function open(url: string, name: string, patch: Partial<ReaderSettings> = 
 	state.relocations = [];
 	state.chrome = 0;
 	state.links = [];
+	state.notes = [];
+	state.selections = [];
+	state.tapped = [];
 	state.settings = { ...DEFAULT_SETTINGS, ...patch };
 	state.theme = theme;
 	const data = await (await fetch(url)).arrayBuffer();
@@ -99,6 +105,13 @@ async function open(url: string, name: string, patch: Partial<ReaderSettings> = 
 		}),
 		onToggleChrome: () => state.chrome++,
 		onExternalLink: (href) => state.links.push(href),
+		onFootnote: (n) => {
+			const box = document.createElement("div");
+			box.append(n.body);
+			state.notes.push({ label: n.label, text: n.text, html: box.innerHTML, href: n.href });
+		},
+		onSelection: (s) => state.selections.push(s),
+		onHighlight: (cfi) => state.tapped.push(cfi),
 	});
 	await settle(600);
 	return summary();
@@ -352,6 +365,87 @@ async function closeMidway() {
 	return true;
 }
 
+/** A tap on a link in the book: the footnotes it opened, and where the book is now. */
+async function tapLink(selector: string) {
+	const el = doc()?.querySelector(selector) as HTMLElement | null;
+	if (!el) return null;
+	const before = state.relocations.length;
+	el.click();
+	await settle(700);
+	return { notes: state.notes.slice(), moved: state.relocations.length > before, label: state.relocations.at(-1)?.label ?? null };
+}
+
+/** Selects the words of an element in the book, as a finger would; what the reader was told. */
+async function selectIn(selector: string) {
+	const d = doc();
+	const el = d?.querySelector(selector);
+	if (!d || !el) return null;
+	const range = d.createRange();
+	range.selectNodeContents(el);
+	const sel = d.getSelection()!;
+	sel.removeAllRanges();
+	sel.addRange(range);
+	await settle(600);
+	return state.selections.at(-1) ?? null;
+}
+
+/** The highlights drawn over the page: their rectangles, and the dots of notes. */
+function marksDrawn() {
+	const contents = state.core!.view.renderer.getContents() as unknown as { overlayer?: { element: SVGElement } }[];
+	let rects = 0;
+	let dots = 0;
+	for (const c of contents) {
+		rects += c.overlayer?.element.querySelectorAll("rect").length ?? 0;
+		dots += c.overlayer?.element.querySelectorAll("circle").length ?? 0;
+	}
+	return { rects, dots };
+}
+
+async function clearSearch() {
+	state.core!.clearSearch();
+	await settle(300);
+	return marksDrawn();
+}
+
+async function setMarks(list: { cfi: string; color: string; note: boolean }[]) {
+	state.core!.setMarks(list);
+	await settle(500);
+	return marksDrawn();
+}
+
+/** A tap on the first highlight drawn: the place the reader was told of. */
+async function tapMark() {
+	const contents = state.core!.view.renderer.getContents() as unknown as { doc: Document; overlayer?: { element: SVGElement } }[];
+	for (const c of contents) {
+		const r = c.overlayer?.element.querySelector("rect");
+		if (!r) continue;
+		const x = Number(r.getAttribute("x")) + Number(r.getAttribute("width")) / 2;
+		const y = Number(r.getAttribute("y")) + Number(r.getAttribute("height")) / 2;
+		const before = state.tapped.length;
+		c.doc.documentElement.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: x, clientY: y }));
+		await settle(200);
+		return state.tapped.length > before ? state.tapped.at(-1) : null;
+	}
+	return null;
+}
+
+/** Goes to a place: a search match, a bookmark. */
+async function goToPlace(cfi: string) {
+	await state.core!.goTo(cfi);
+	await settle(600);
+	return summary();
+}
+
+/** The whole search, as the window runs it: chapters and their matches. */
+async function searchBook(query: string) {
+	const groups: { label: string; hits: { cfi: string; match: string; pre: string }[] }[] = [];
+	for await (const step of state.core!.search(query)) {
+		if (step === "done") break;
+		if (step.subitems?.length) groups.push({ label: step.label ?? "", hits: step.subitems.map((h) => ({ cfi: h.cfi, match: h.excerpt.match, pre: h.excerpt.pre })) });
+	}
+	return groups;
+}
+
 /**
  * A bookmark as the reader makes one: where the page on screen starts, with the page's text. Is it
  * on this page and not on the next; after bigger letters, does going to it find its page again?
@@ -379,4 +473,4 @@ async function bookmarkTrip() {
 	return { text: text.slice(0, 60), here, onNext, found };
 }
 
-(window as unknown as { H: unknown }).H = { turning, pdfInfo, tint, chapters, open, step, goTo, update, docInfo, pwned, clickInBook, submitForm, cspProbe, summary, settle, bookFile, unreadable, covers, zoom, scrollZoomed, closeMidway, bookmarkTrip };
+(window as unknown as { H: unknown }).H = { turning, pdfInfo, tint, chapters, open, step, goTo, update, docInfo, pwned, clickInBook, submitForm, cspProbe, summary, settle, bookFile, unreadable, covers, zoom, scrollZoomed, closeMidway, bookmarkTrip, tapLink, searchBook, goToPlace, selectIn, marksDrawn, setMarks, tapMark, clearSearch };

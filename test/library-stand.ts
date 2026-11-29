@@ -10,6 +10,8 @@ const ICONS: Record<string, string> = {
 	ellipsis: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
 	pencil: '<path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/>',
 	"trash-2": '<path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+	image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',
+	"file-text": '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8"/>',
 };
 
 function icon(el: HTMLElement, name: string): void {
@@ -49,6 +51,29 @@ function fakeCover(title: string, author: string, hue: number): string {
 	return c.toDataURL("image/jpeg", 0.85);
 }
 
+/** A portrait: a figure in sepia, the head in the upper third, as on an old photograph. */
+function fakePortrait(hue: number): string {
+	const c = document.createElement("canvas");
+	c.width = 300;
+	c.height = 450;
+	const g = c.getContext("2d")!;
+	const grad = g.createRadialGradient(150, 160, 20, 150, 200, 320);
+	grad.addColorStop(0, `hsl(${hue} 28% 72%)`);
+	grad.addColorStop(1, `hsl(${hue} 30% 28%)`);
+	g.fillStyle = grad;
+	g.fillRect(0, 0, 300, 450);
+	g.fillStyle = `hsl(${hue} 25% 18%)`;
+	g.beginPath();
+	g.ellipse(150, 150, 58, 72, 0, 0, Math.PI * 2);
+	g.fill();
+	g.beginPath();
+	g.moveTo(40, 450);
+	g.quadraticCurveTo(50, 270, 150, 250);
+	g.quadraticCurveTo(250, 270, 260, 450);
+	g.fill();
+	return c.toDataURL("image/jpeg", 0.85);
+}
+
 interface Spec {
 	title: string;
 	author: string;
@@ -78,6 +103,9 @@ const SPECS: Spec[] = [
 	{ title: "Двенадцать стульев", author: "Илья Ильф, Евгений Петров", authors: ["Илья Ильф", "Евгений Петров"], status: "не начал", cover: true, hue: 90 },
 ];
 
+/** Portraits of authors, by name: a hue for a drawn one, «broken» for a picture that does not load. */
+let portraits: Record<string, number | "broken"> = {};
+
 function model(specs = SPECS): UiModel {
 	const books: UiBook[] = specs.map((s, i) => ({
 		id: `Книги/${s.author} — ${s.title}.md`,
@@ -106,7 +134,10 @@ function model(specs = SPECS): UiModel {
 		fresh: books.filter((b) => b.status === "не начал"),
 		done: books.filter((b) => b.status === "дочитал"),
 		collections: [...names].sort((a, b) => b[1].length - a[1].length).map(([name, list]) => ({ name, books: list })),
-		authors: groupAuthors(books),
+		authors: groupAuthors(books).map((a) => {
+			const p = portraits[a.name];
+			return p === undefined ? a : { ...a, portrait: p === "broken" ? "data:image/jpeg;base64,AAAA" : fakePortrait(p) };
+		}),
 		stats,
 	};
 }
@@ -124,6 +155,8 @@ function mount(kind: "full" | "empty" = "full"): void {
 		newCollection: () => calls.push("newCollection"),
 		collection: (name, what) => calls.push(`collection:${name}:${what}`),
 		collectionMenu: (name) => calls.push(`collectionMenu:${name}`),
+		authorMenu: (name) => calls.push(`authorMenu:${name}`),
+		author: (name, what) => calls.push(`author:${name}:${what}`),
 	}, icon);
 	ui.update(kind === "empty" ? { reading: [], fresh: [], done: [], collections: [], authors: [], stats: null } : model());
 }
@@ -167,6 +200,15 @@ const S = {
 	showCollection: (name: string) => ui?.showCollection(name),
 	filter: () => JSON.stringify(ui?.filter),
 	remodel: () => ui?.update(model()),
+	/** The model again, with portraits for these authors. */
+	portraits: (list: Record<string, number | "broken">) => {
+		portraits = list;
+		ui?.update(model());
+	},
+	/** A right click (a long press, as Obsidian gives it) on an author's folder. */
+	folderMenu: (name: string) => q(".ars-lib-folder").find((f) => f.dataset.author === name)
+		?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 })),
+	authorTool: (what: string) => q(`.ars-lib-author-head [data-action="${what}"]`)[0]?.click(),
 	tapFirst: (sel: string) => q(sel)[0]?.click(),
 	/** A finger held on the first book of a shelf, then lifted. */
 	press: async (sel: string, ms: number) => {

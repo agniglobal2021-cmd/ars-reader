@@ -53,6 +53,9 @@ export type Point = { x: number; y: number };
 /** What a collection's page offers: its books, a new name, away with it. */
 export type CollectionAction = "books" | "rename" | "delete";
 
+/** What an author's page offers: a portrait, the author's card. */
+export type AuthorAction = "portrait" | "card";
+
 export interface UiActions {
 	open(b: UiBook): void;
 	menu(b: UiBook, at: Point): void;
@@ -63,6 +66,10 @@ export interface UiActions {
 	collection?(name: string, what: CollectionAction): void;
 	/** What to do with a collection: a long press on its chip, «⋯» by its row. */
 	collectionMenu?(name: string, at: Point): void;
+	/** What to do with an author: a long press on the author's folder. */
+	authorMenu?(name: string, at: Point): void;
+	/** The buttons on an author's page. */
+	author?(name: string, what: AuthorAction): void;
 	/** Something changed that the view keeps between redraws (search, filter). */
 	changed?(): void;
 }
@@ -228,27 +235,90 @@ function bookEl(b: UiBook, actions: UiActions, lead?: string): HTMLElement {
 	return card;
 }
 
-/** An author with several books: a folder, their covers stacked, the ones with a picture on top. */
-function folderEl(a: UiAuthor, open: () => void): HTMLElement {
-	const tile = el("button", "ars-lib-book ars-lib-folder");
+/** «ЛТ» of «Лев Толстой»: initials are skipped, the first and the last name count. */
+function initialsOf(name: string): string {
+	const words = name.split(/\s+/).filter((w) => w && !/^(?:\p{L}{1,3}\.)+$/u.test(w));
+	const first = words[0]?.[0] ?? "";
+	return (words.length > 1 ? first + words[words.length - 1][0] : first).toUpperCase();
+}
+
+/** The author's portrait; without one, the initials drawn in a pigment of the palette. */
+export function portraitEl(a: UiAuthor): HTMLElement {
+	const box = el("div", "ars-lib-cover is-portrait");
+	const drawn = () => {
+		box.classList.add("is-drawn", "is-monogram");
+		box.style.setProperty("--ars-lib-pigment", PIGMENTS[hash(a.name) % PIGMENTS.length]);
+		const frame = el("div", "ars-lib-drawn");
+		frame.append(el("div", "ars-lib-monogram", initialsOf(a.name) || "?"));
+		box.append(frame);
+	};
+	if (a.portrait) {
+		const img = el("img");
+		img.alt = "";
+		img.loading = "lazy";
+		img.decoding = "async";
+		img.draggable = false;
+		img.addEventListener("error", () => {
+			img.remove();
+			drawn();
+		}, { once: true });
+		img.src = a.portrait;
+		box.append(img);
+	} else drawn();
+	return box;
+}
+
+/**
+ * An author with several books, or with a portrait: a folder. The portrait lies on top (else the
+ * covers with a picture first) and the books' covers show from under it.
+ */
+function folderEl(a: UiAuthor, open: () => void, long?: (at: Point) => void): HTMLElement {
+	const tile = el("button", `ars-lib-book ars-lib-folder${a.portrait ? " has-portrait" : ""}`);
 	tile.type = "button";
 	const count = booksCount(a.books.length);
 	tile.setAttribute("aria-label", `${a.name}: ${count}`);
 	tile.dataset.author = a.name;
 	const stack = el("div", "ars-lib-stack");
-	const top = [...a.books].sort((x, y) => Number(!!y.cover) - Number(!!x.cover)).slice(0, 3);
-	// Back to front: the first book lies on top
-	for (let i = top.length - 1; i >= 0; i--) {
-		const c = coverEl(top[i]);
-		c.classList.add(`is-layer-${i}`);
-		stack.append(c);
+	const covers = [...a.books].sort((x, y) => Number(!!y.cover) - Number(!!x.cover));
+	const layers: HTMLElement[] = a.portrait ? [portraitEl(a), ...covers.slice(0, 2).map((b) => coverEl(b))] : covers.slice(0, 3).map((b) => coverEl(b));
+	// Back to front: the first lies on top
+	for (let i = layers.length - 1; i >= 0; i--) {
+		layers[i].classList.add(`is-layer-${i}`);
+		stack.append(layers[i]);
 	}
 	tile.append(stack);
 	const meta = el("div", "ars-lib-book-meta");
 	meta.append(el("div", "ars-lib-book-title", a.name), el("div", "ars-lib-book-author", count));
 	tile.append(meta);
-	tile.addEventListener("click", open);
+	if (long) pressable(tile, open, long);
+	else tile.addEventListener("click", open);
 	return tile;
+}
+
+/** On an author's page: the portrait, the number of books, «Портрет…» and «Карточка автора». */
+function authorHeadEl(a: UiAuthor, actions: UiActions, icon: IconFn): HTMLElement {
+	const head = el("div", "ars-lib-author-head");
+	head.append(portraitEl(a));
+	const info = el("div", "ars-lib-author-info");
+	info.append(el("div", "ars-lib-muted", booksCount(a.books.length)));
+	const act = actions.author;
+	if (act && !a.none) {
+		const tools = el("div", "ars-lib-collection-tools ars-lib-author-tools");
+		const button = (label: string, iconName: string, what: AuthorAction) => {
+			const b = el("button", "ars-lib-button");
+			b.type = "button";
+			b.dataset.action = what;
+			const ic = el("span", "ars-lib-button-icon");
+			icon(ic, iconName);
+			b.append(ic, el("span", "", label));
+			b.addEventListener("click", () => act(a.name, what));
+			return b;
+		};
+		tools.append(button(a.portrait ? "Сменить портрет" : "Портрет…", "image", "portrait"), button("Карточка автора", "file-text", "card"));
+		info.append(tools);
+	}
+	head.append(info);
+	return head;
 }
 
 function sectionHead(title: string, count: number, onAll?: () => void, extra?: HTMLElement): HTMLElement {
@@ -550,8 +620,10 @@ export class LibraryUi {
 		section.append(sectionHead("Авторы", list.filter((a) => !a.none).length));
 		if (!list.length) section.append(el("div", "ars-lib-muted ars-lib-nothing", "Ничего не нашлось."));
 		const grid = el("div", "ars-lib-grid");
+		const menu = this.actions.authorMenu;
 		for (const a of list) {
-			grid.append(a.books.length > 1 ? folderEl(a, () => this.showAuthor(a.name)) : bookEl(a.books[0], this.actions, a.name));
+			const long = menu && !a.none ? (at: Point) => menu(a.name, at) : undefined;
+			grid.append(a.books.length > 1 || a.portrait ? folderEl(a, () => this.showAuthor(a.name), long) : bookEl(a.books[0], this.actions, a.name));
 		}
 		section.append(grid);
 		return section;
@@ -606,6 +678,8 @@ export class LibraryUi {
 				: f.kind === "author" ? findAuthor(m.authors, f.name)?.name ?? f.name : "Найдено";
 			const section = el("section", "ars-lib-section ars-lib-results");
 			section.append(sectionHead(title, books.length, undefined, f.kind === "author" ? this.backToAuthors() : undefined));
+			const who = f.kind === "author" ? findAuthor(m.authors, f.name) : undefined;
+			if (who) section.append(authorHeadEl(who, this.actions, this.icon));
 			const coll = f.kind === "collection" ? f.name : null;
 			const tools = coll ? this.collectionTools(coll) : null;
 			if (tools) section.append(tools);

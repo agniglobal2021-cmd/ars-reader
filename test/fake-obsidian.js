@@ -207,6 +207,17 @@ window.__makeApp = function makeApp(entries) {
 		process: async (f, fn) => { f.data = fn(typeof f.data === "string" ? f.data : ""); setTimeout(() => metadataCache.trigger("changed", f), 0); return f.data; },
 		create: async (p, d) => { const f = addFile(p, d, {}); vault.trigger("create", f); return f; },
 		createBinary: async (p, d) => { const f = addFile(p, d); vault.trigger("create", f); return f; },
+		modifyBinary: async (f, d) => { f.data = d; vault.trigger("modify", f); },
+		rename: async (f, to) => {
+			if (files.has(to)) throw new Error("Destination file already exists!");
+			const from = f.path;
+			files.delete(from);
+			addFolder(to.split("/").slice(0, -1).join("/"));
+			const moved = new O.TFile(to, f.data);
+			Object.assign(f, { path: to, name: moved.name, extension: moved.extension, basename: moved.basename });
+			files.set(to, f);
+			vault.trigger("rename", f, from);
+		},
 		createFolder: async (p) => { addFolder(p); return folders.get(p); },
 		getResourcePath: (f) => "app://local/" + encodeURI(f.path),
 		getRoot: () => new O.TFolder(""),

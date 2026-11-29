@@ -4,6 +4,7 @@ import {
 } from "obsidian";
 import { isCFI } from "../vendor/foliate-js/epubcfi.js";
 import { renderAppearance } from "./appearance";
+import { AuthorCards } from "./author-cards";
 import { PLACE_ACTION } from "./bookmarks";
 import { Cards } from "./card";
 import { setFullscreen } from "./fullscreen";
@@ -28,6 +29,7 @@ const MIGRATE_AFTER_MS = 20_000;
 export default class ReaderPlugin extends Plugin {
 	settings: ReaderSettings = { ...DEFAULT_SETTINGS };
 	cards!: Cards;
+	authors!: AuthorCards;
 	outlines!: Outlines;
 	library!: Library;
 	journal!: Journal;
@@ -40,8 +42,13 @@ export default class ReaderPlugin extends Plugin {
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
+		this.authors = new AuthorCards(this.app, {
+			folder: () => this.settings.authorsFolder,
+			pictures: () => this.settings.coversFolder,
+		});
 		this.cards = new Cards(this.app, {
 			folders: () => ({ cards: this.settings.cardsFolder, outlines: this.settings.outlinesFolder }),
+			authorLinks: (names, from) => this.authors.links(names, from),
 		});
 		this.outlines = new Outlines(this);
 		this.library = new Library(this);
@@ -146,6 +153,7 @@ export default class ReaderPlugin extends Plugin {
 		this.addCommand({ id: "toc", name: "Оглавление", checkCallback: withReader((v) => void v.openToc()) });
 		this.addCommand({ id: "bookmark", name: "Закладка на этой странице", checkCallback: withReader((v) => void v.toggleBookmark()) });
 		this.addCommand({ id: "bookmarks", name: "Закладки", checkCallback: withReader((v) => void v.openToc("bookmarks")) });
+		this.addCommand({ id: "search", name: "Поиск по книге", checkCallback: withReader((v) => v.openSearch()) });
 		this.addCommand({ id: "appearance", name: "Вид", checkCallback: withReader((v) => v.openAppearance()) });
 		this.addCommand({ id: "open-card", name: "Карточка книги", checkCallback: withReader((v) => void v.openCard()) });
 		this.addCommand({ id: "open-outline", name: "Конспект книги", checkCallback: withReader((v) => void v.openOutline()) });
@@ -187,10 +195,17 @@ export default class ReaderPlugin extends Plugin {
 		setFullscreen(false);
 	}
 
-	/** Cards and outlines of 0.1 and 0.2: English property names become Russian, once. */
+	/**
+	 * Cards and outlines of 0.1 and 0.2: English property names become Russian, once. Then every
+	 * author gets a card, and «Автор» of the books links to it.
+	 */
 	private async migrateCards(): Promise<void> {
 		const n = await this.cards.migrateAll();
 		if (n) new Notice(`Читальня: свойства карточек и конспектов теперь по-русски (${n}).`, 6000);
+		const before = this.authors.all().length;
+		const linked = await this.authors.linkAll(this.app.vault.getMarkdownFiles().filter((f) => this.cards.isCard(f)));
+		const made = this.authors.all().length - before;
+		if (linked) new Notice(`Читальня: у авторов теперь свои карточки${made > 0 ? ` (новых: ${made})` : ""} — в папке «${this.settings.authorsFolder}». «Автор» в карточках книг ведёт к ним.`, 8000);
 	}
 
 	/** A card's data changed: the open books follow. */
@@ -349,7 +364,7 @@ class ReaderSettingTab extends PluginSettingTab {
 		renderAppearance(el, this.plugin, () => this.display());
 
 		new Setting(el).setName("Папки").setHeading();
-		const folder = (name: string, desc: string, key: "cardsFolder" | "outlinesFolder" | "booksFolder" | "coversFolder") => new Setting(el)
+		const folder = (name: string, desc: string, key: "cardsFolder" | "outlinesFolder" | "booksFolder" | "coversFolder" | "authorsFolder") => new Setting(el)
 			.setName(name)
 			.setDesc(desc)
 			.addText((t) => t
@@ -359,7 +374,8 @@ class ReaderSettingTab extends PluginSettingTab {
 		folder("Папка карточек", "Карточка книги: «Автор — Название».", "cardsFolder");
 		folder("Папка конспектов", "Конспект книги: «Автор — Название (конспект)», заголовок на каждую главу.", "outlinesFolder");
 		folder("Папка книг", "Файлы книг: «Автор — Название.epub».", "booksFolder");
-		folder("Папка обложек", "Обложки: «Автор — Название (обложка).jpg».", "coversFolder");
+		folder("Папка обложек", "Обложки: «Автор — Название (обложка).jpg», портреты: «Имя (портрет).jpg».", "coversFolder");
+		folder("Папка авторов", "Карточка автора: «Имя» — портрет, другие написания имени, твои записи.", "authorsFolder");
 
 		new Setting(el).setName("Библиотека").setHeading();
 		el.createEl("p", {

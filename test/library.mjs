@@ -173,6 +173,44 @@ async function open(options, file, label) {
 	check("library: «Авторы» again shows everything", (await S(p, "count", ".ars-lib-hero")) === 1);
 	await S(p, "clearCalls");
 
+	// Portraits: on top of the author's folder; an author of one book with a portrait is a folder too
+	await S(p, "portraits", { "Гермес Трисмегист": 30, "Михаил Булгаков": 200, "Михаэль Майер": "broken" });
+	await S(p, "chip", "Авторы");
+	await p.waitForTimeout(200);
+	const withPortraits = await S(p, "authorTiles");
+	check("library: an author with a portrait is a folder, even with one book",
+		withPortraits.includes("папка Михаил Булгаков") && withPortraits.includes("папка Михаэль Майер") && withPortraits.includes("Блаженный Августин"), withPortraits.join("|"));
+	check("library: the portrait lies on top, the books' covers under it",
+		(await S(p, "count", '.ars-lib-folder.has-portrait[data-author="Гермес Трисмегист"] .ars-lib-stack > .is-layer-0.is-portrait img')) === 1
+		&& (await S(p, "count", '.ars-lib-folder[data-author="Гермес Трисмегист"] .ars-lib-stack > .ars-lib-cover')) === 3);
+	check("library: a portrait that does not load becomes the initials",
+		(await S(p, "texts", '.ars-lib-folder[data-author="Михаэль Майер"] .is-portrait .ars-lib-monogram'))[0] === "ММ",
+		JSON.stringify(await S(p, "texts", '.ars-lib-folder[data-author="Михаэль Майер"] .is-portrait')));
+	check("library: the authors' page with portraits fits", (await S(p, "overflow")).length === 0, JSON.stringify(await S(p, "overflow")));
+	await shot(p, "22e-library-portraits");
+	await S(p, "folderMenu", "Гермес Трисмегист");
+	await S(p, "folder", "Гермес Трисмегист");
+	check("library: the tap that ends a long press does not open the folder", (await S(p, "filter")) === JSON.stringify({ kind: "authors" }), await S(p, "filter"));
+	await S(p, "folder", "Гермес Трисмегист");
+	check("library: an author's page shows the portrait and the number of books",
+		(await S(p, "count", ".ars-lib-author-head .is-portrait img")) === 1 && (await S(p, "texts", ".ars-lib-author-info .ars-lib-muted"))[0] === "2 книги",
+		JSON.stringify(await S(p, "texts", ".ars-lib-author-info")));
+	check("library: …and offers to change it, and the author's card",
+		(await S(p, "texts", ".ars-lib-author-head .ars-lib-button")).join("|") === "Сменить портрет|Карточка автора", (await S(p, "texts", ".ars-lib-author-head .ars-lib-button")).join("|"));
+	await shot(p, "22f-library-author-portrait");
+	await S(p, "authorTool", "portrait");
+	await S(p, "authorTool", "card");
+	await S(p, "showAuthor", "Фёдор Достоевский");
+	check("library: without a portrait, the initials and «Портрет…»",
+		(await S(p, "texts", ".ars-lib-author-head .ars-lib-monogram"))[0] === "ФД" && (await S(p, "texts", ".ars-lib-author-head .ars-lib-button"))[0] === "Портрет…",
+		JSON.stringify(await S(p, "texts", ".ars-lib-author-head")));
+	const asked = await S(p, "calls");
+	check("library: a long press on an author, the buttons of the author's page",
+		asked.join(", ") === "authorMenu:Гермес Трисмегист, author:Гермес Трисмегист:portrait, author:Гермес Трисмегист:card", asked.join(", "));
+	await S(p, "portraits", {});
+	await S(p, "chip", "Все");
+	await S(p, "clearCalls");
+
 	await S(p, "tapFirst", '[data-shelf="fresh"] .ars-lib-book');
 	await S(p, "press", '[data-shelf="done"] .ars-lib-book', 600);
 	await S(p, "tapFirst", ".ars-lib-continue");
@@ -217,6 +255,18 @@ async function open(options, file, label) {
 	await S(p, "back");
 	check("library iphone: a folder opens at its top, back from it the authors are where you left them", y > 0 && inside === 0 && (await S(p, "scrollTop")) === y,
 		JSON.stringify({ y, inside, back: await S(p, "scrollTop") }));
+	await S(p, "portraits", { "Гермес Трисмегист": 30, "Михаил Булгаков": 200 });
+	await S(p, "scrollTo", 0);
+	await p.waitForTimeout(150);
+	await shot(p, "26c-library-iphone-portraits");
+	await S(p, "folder", "Гермес Трисмегист");
+	await p.waitForTimeout(150);
+	check("library iphone: an author's page fits", (await S(p, "overflow")).length === 0 && await p.evaluate(() => {
+		const head = document.querySelector(".ars-lib-author-head");
+		return !!head && [...head.querySelectorAll("button")].every((b) => b.getBoundingClientRect().right <= innerWidth);
+	}), JSON.stringify(await S(p, "overflow")));
+	await shot(p, "26d-library-iphone-author");
+	await S(p, "portraits", {});
 	await S(p, "mount", "empty");
 	await p.waitForTimeout(100);
 	check("library: an empty library says so and offers to add", (await S(p, "count", ".ars-lib-empty .ars-lib-button")) === 1);

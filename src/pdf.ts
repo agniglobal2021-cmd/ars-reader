@@ -343,6 +343,17 @@ export async function makePdf(file: File): Promise<PdfBook> {
 					},
 				};
 			}) as unknown as Section["load"],
+			// The page's words for the search: «Поиск по книге» finds them and goes to the page
+			createDocument: async () => {
+				const page: PdfPage = await pdf.getPage(i + 1);
+				const content = await page.getTextContent();
+				const doc = document.implementation.createHTMLDocument("");
+				const p = doc.createElement("p");
+				p.textContent = (content.items as { str?: string; hasEOL?: boolean }[])
+					.map((it) => (typeof it.str === "string" ? `${it.str}${it.hasEOL ? "\n" : ""}` : "")).join("");
+				doc.body.append(p);
+				return doc;
+			},
 		});
 	}
 

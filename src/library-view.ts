@@ -11,7 +11,7 @@ import { confirmDeleteBook } from "./delete-book";
 import { ConfirmModal } from "./dialogs";
 import { MIME } from "./formats";
 import { arrange, collectBooks, type Entry } from "./library-data";
-import { LibraryUi, type CollectionAction, type Point, type UiBook } from "./library-ui";
+import { LibraryUi, type AuthorAction, type CollectionAction, type Point, type UiBook, type UiModel } from "./library-ui";
 import type ReaderPlugin from "./main";
 import { inFolder } from "./names";
 import { openBookFile } from "./open-book";
@@ -24,6 +24,7 @@ export const LIBRARY_VIEW = "ars-library";
 /** Icons of the page, with the names older Obsidians know them by. */
 const ICONS: Record<string, string[]> = {
 	ellipsis: ["ellipsis", "more-horizontal"],
+	image: ["image", "file-image"],
 	"trash-2": ["trash-2", "trash"],
 	pencil: ["pencil", "edit"],
 };
@@ -74,6 +75,8 @@ export class LibraryView extends FileView {
 			newCollection: () => this.newCollection(),
 			collection: (name, what) => this.collectionAction(name, what),
 			collectionMenu: (name, at) => this.collectionMenu(name, at),
+			authorMenu: (name, at) => this.authorMenu(name, at),
+			author: (name, what) => this.authorAction(name, what),
 		}, (el, name) => setIcon(el, this.plugin.icon(ICONS[name] ?? [name])));
 		const { metadataCache, vault } = this.app;
 		this.registerEvent(metadataCache.on("changed", (file) => {
@@ -117,7 +120,8 @@ export class LibraryView extends FileView {
 	private matters(file: TFile): boolean {
 		const { cards, settings } = this.plugin;
 		return inFolder(file.path, settings.cardsFolder) || inFolder(file.path, settings.journalFolder)
-			|| inFolder(file.path, settings.outlinesFolder) || cards.isCard(file) || cards.isOutline(file);
+			|| inFolder(file.path, settings.outlinesFolder) || inFolder(file.path, settings.authorsFolder)
+			|| cards.isCard(file) || cards.isOutline(file);
 	}
 
 	private schedule(): void {
@@ -135,12 +139,23 @@ export class LibraryView extends FileView {
 			return [];
 		});
 		if (ticket !== this.ticket) return;
-		this.entries = collectBooks(app, plugin.cards, logged, (f) => app.vault.getResourcePath(f));
-		ui.update(arrange(this.entries, this.stats));
+		// Another spelling of a name is the author of the card it belongs to; the card gives the portrait
+		const known = plugin.authors.names();
+		const canon = (n: string) => known.get(authorKey(n))?.name ?? n;
+		const model = (): UiModel => {
+			const m = arrange(this.entries, this.stats);
+			for (const a of m.authors) {
+				const pic = a.none ? null : known.get(authorKey(a.name))?.portrait;
+				a.portrait = pic ? app.vault.getResourcePath(pic) : null;
+			}
+			return m;
+		};
+		this.entries = collectBooks(app, plugin.cards, logged, (f) => app.vault.getResourcePath(f), canon);
+		ui.update(model());
 		const chapters = await this.skeletons();
 		if (ticket !== this.ticket || !this.ui) return;
 		this.stats = readingStats(this.entries, logged.map((l) => l.session), chapters, new Date());
-		ui.update(arrange(this.entries, this.stats));
+		ui.update(model());
 		void this.fillCovers();
 	}
 
@@ -203,6 +218,13 @@ export class LibraryView extends FileView {
 		for (const a of authors.slice(0, 4)) {
 			m.addItem((i) => i.setTitle(e.authors.length > 1 ? `Книги: ${a}` : "Все книги автора").setIcon(this.plugin.icon(["user-round", "user"]))
 				.onClick(() => this.ui?.showAuthor(a)));
+		}
+		// Among the authors, a book is its author's face: the portrait is set from it too
+		if (here?.kind === "authors" || here?.kind === "author") {
+			for (const a of e.authors.slice(0, 4)) {
+				m.addItem((i) => i.setTitle(e.authors.length > 1 ? `Портрет: ${a}…` : "Портрет автора…").setIcon(this.plugin.icon(ICONS.image))
+					.onClick(() => this.pickPortrait(a)));
+			}
 		}
 		m.addSeparator();
 		const shelves: [Status, string][] = [[STATUS.reading, "Читаю"], [STATUS.new, "Не начал"], [STATUS.done, "Дочитал"]];
@@ -344,6 +366,65 @@ export class LibraryView extends FileView {
 		m.addItem((i) => i.setTitle("Удалить коллекцию…").setIcon(this.plugin.icon(ICONS["trash-2"])).setWarning(true)
 			.onClick(() => this.deleteCollection(name)));
 		m.showAtPosition(at);
+	}
+
+	// ── authors ──
+
+	/** A long press on an author's folder. */
+	private authorMenu(name: string, at: Point): void {
+		const ui = this.ui;
+		const m = new Menu();
+		if (!(ui?.filter.kind === "author" && authorKey(ui.filter.name) === authorKey(name))) {
+			m.addItem((i) => i.setTitle("Открыть").setIcon(this.plugin.icon(["folder-open", "folder"])).onClick(() => ui?.showAuthor(name)));
+		}
+		m.addItem((i) => i.setTitle("Портрет…").setIcon(this.plugin.icon(ICONS.image)).onClick(() => this.pickPortrait(name)));
+		m.addItem((i) => i.setTitle("Карточка автора").setIcon("file-text").onClick(() => void this.openAuthorCard(name)));
+		m.showAtPosition(at);
+	}
+
+	private authorAction(name: string, what: AuthorAction): void {
+		if (what === "portrait") this.pickPortrait(name);
+		else void this.openAuthorCard(name);
+	}
+
+	/** A picture from «Фото» or «Файлы» becomes the author's portrait, here and in the author's card. */
+	private pickPortrait(name: string): void {
+		// In the page, not hidden: some iOS versions do not open the picker for a hidden field
+		const input = this.contentEl.createEl("input", { cls: "ars-book-file-input", attr: { type: "file", accept: "image/*", tabindex: "-1", "aria-hidden": "true" } });
+		input.addEventListener("change", () => {
+			const file = input.files?.[0];
+			input.remove();
+			if (file) void this.setPortrait(name, file);
+		}, { once: true });
+		input.click();
+		// Closed without a choice: the field goes after a while
+		window.setTimeout(() => {
+			if (!input.files?.length) input.remove();
+		}, 120_000);
+	}
+
+	/** The portrait goes to the author's card, made when there is none yet. */
+	async setPortrait(name: string, picture: Blob): Promise<void> {
+		try {
+			const card = await this.plugin.authors.ensure(name);
+			await this.plugin.authors.setPortrait(card, picture);
+			new Notice(`Читальня: портрет «${card.basename}» на месте — и в библиотеке, и в карточке автора.`, 5000);
+			this.schedule();
+		} catch (e) {
+			console.error("[ars-reader] portrait", e);
+			new Notice(`Читальня: портрет не сохранился. ${e instanceof Error ? e.message : ""}`, 8000);
+		}
+	}
+
+	/** The author's card in a tab; made when there is none yet. */
+	private async openAuthorCard(name: string): Promise<void> {
+		try {
+			const card = await this.plugin.authors.ensure(name);
+			await this.app.workspace.getLeaf("tab").openFile(card);
+		} catch (e) {
+			console.error("[ars-reader] author card", e);
+			new Notice(`Читальня: карточка автора не открылась. ${e instanceof Error ? e.message : ""}`, 8000);
+		}
 	}
 
 	/** The book's outline in a tab; a book without one gets it now, with its chapters. */
