@@ -1,5 +1,6 @@
 import type { App, FrontMatterCache, TFile } from "obsidian";
 import { annotationOf, isOldBody, newBody, splitFrontmatter, withAnnotation, withCover } from "./card-body";
+import { hasName, sameName, tidy } from "./collections";
 import { inFolder, joinPath, outlineName, titleScore } from "./names";
 import {
 	BOOK, OLD_BOOK, P, STATUS, STATUSES, get, isEmpty, list, mapStatus, migrateCard, migrateOutline, needsMigration,
@@ -178,15 +179,59 @@ export class Cards {
 		return out.sort((a, b) => b.score - a.score || (b.file.stat?.mtime ?? 0) - (a.file.stat?.mtime ?? 0));
 	}
 
-	/** Every collection used in the cards, the most used first. */
-	collections(): string[] {
+	// ── collections: «Коллекции» of the cards, nothing else ──
+
+	/** Every collection of the library's cards with its number of books, the biggest first. */
+	collectionCounts(): { name: string; count: number }[] {
 		const count = new Map<string, number>();
 		for (const f of this.app.vault.getMarkdownFiles()) {
 			const fm = this.fm(f);
-			if (!fm || !(P.collections in fm)) continue;
-			for (const c of list(fm[P.collections])) count.set(c, (count.get(c) ?? 0) + 1);
+			if (!fm || !(P.collections in fm) || !this.isCard(f)) continue;
+			for (const c of tidy(list(fm[P.collections]))) {
+				const name = [...count.keys()].find((k) => sameName(k, c)) ?? c;
+				count.set(name, (count.get(name) ?? 0) + 1);
+			}
 		}
-		return [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ru")).map(([c]) => c);
+		return [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ru")).map(([name, n]) => ({ name, count: n }));
+	}
+
+	/** Every collection used in the cards, the biggest first. */
+	collections(): string[] {
+		return this.collectionCounts().map((c) => c.name);
+	}
+
+	/** The card's collections, as written. */
+	collectionsOf(card: TFile): string[] {
+		return list(this.fm(card)?.[P.collections]);
+	}
+
+	/** The library's cards in the collection. */
+	inCollection(name: string): TFile[] {
+		return this.app.vault.getMarkdownFiles().filter((f) => hasName(list(this.fm(f)?.[P.collections]), name) && this.isCard(f));
+	}
+
+	/** The card's collections as a whole; «Коллекции» goes away when none is left. */
+	async setCollections(card: TFile, names: readonly string[]): Promise<void> {
+		const next = tidy(names);
+		await this.app.fileManager.processFrontMatter(card, (f: Fm) => {
+			migrateCard(f);
+			if (next.length) f[P.collections] = next;
+			else delete f[P.collections];
+			reorder(f);
+		});
+	}
+
+	/** Every card of the collection gets its list changed by `edit`. Returns how many changed. */
+	async editCollection(name: string, edit: (list: string[]) => string[]): Promise<number> {
+		let changed = 0;
+		for (const card of this.inCollection(name)) {
+			const before = this.collectionsOf(card);
+			const after = tidy(edit(before));
+			if (after.length === before.length && after.every((c, i) => c === before[i])) continue;
+			await this.setCollections(card, after);
+			changed++;
+		}
+		return changed;
 	}
 
 	/** The book's title as the card has it. */

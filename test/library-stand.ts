@@ -6,6 +6,9 @@ const ICONS: Record<string, string> = {
 	search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
 	plus: '<path d="M5 12h14M12 5v14"/>',
 	"book-open": '<path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2zM22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/>',
+	ellipsis: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+	pencil: '<path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/>',
+	"trash-2": '<path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
 };
 
 function icon(el: HTMLElement, name: string): void {
@@ -112,6 +115,9 @@ function mount(kind: "full" | "empty" = "full"): void {
 		open: (b) => calls.push(`open:${b.title}`),
 		menu: (b) => calls.push(`menu:${b.title}`),
 		add: () => calls.push("add"),
+		newCollection: () => calls.push("newCollection"),
+		collection: (name, what) => calls.push(`collection:${name}:${what}`),
+		collectionMenu: (name) => calls.push(`collectionMenu:${name}`),
 	}, icon);
 	ui.update(kind === "empty" ? { reading: [], fresh: [], done: [], collections: [], stats: null } : model());
 }
@@ -121,6 +127,7 @@ const q = (sel: string) => [...document.querySelectorAll<HTMLElement>(sel)];
 const S = {
 	mount,
 	calls: () => [...calls],
+	clearCalls: () => void calls.splice(0),
 	count: (sel: string) => q(sel).length,
 	texts: (sel: string) => q(sel).map((e) => e.textContent?.trim() ?? ""),
 	search: (text: string) => {
@@ -128,7 +135,25 @@ const S = {
 		input.value = text;
 		input.dispatchEvent(new Event("input"));
 	},
-	chip: (label: string) => q(".ars-lib-chip").find((c) => c.firstElementChild?.textContent === label)?.click(),
+	/** A tap on a chip: the finger goes down, comes up, and the click follows. */
+	chip: (label: string) => {
+		const c = q(".ars-lib-chip").find((x) => x.firstElementChild?.textContent === label);
+		if (!c) return;
+		const at = { bubbles: true, pointerType: "touch", button: 0, clientX: 5, clientY: 5 };
+		c.dispatchEvent(new PointerEvent("pointerdown", at));
+		c.dispatchEvent(new PointerEvent("pointerup", at));
+		c.click();
+	},
+	/** A right click (a long press, as Obsidian gives it) on a collection's chip. */
+	chipMenu: (label: string) => q(".ars-lib-chip").find((c) => c.firstElementChild?.textContent === label)
+		?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 })),
+	active: () => q(".ars-lib-chip.is-active").map((c) => c.firstElementChild?.textContent ?? ""),
+	tool: (what: string) => q(`.ars-lib-collection-tools [data-action="${what}"]`)[0]?.click(),
+	more: (i: number) => q(".ars-lib-more")[i]?.click(),
+	addChip: () => q(".ars-lib-chip.is-add")[0]?.click(),
+	showCollection: (name: string) => ui?.showCollection(name),
+	filter: () => JSON.stringify(ui?.filter),
+	remodel: () => ui?.update(model()),
 	tapFirst: (sel: string) => q(sel)[0]?.click(),
 	/** A finger held on the first book of a shelf, then lifted. */
 	press: async (sel: string, ms: number) => {

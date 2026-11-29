@@ -1,6 +1,8 @@
 // The reading journal, the statistics and the library's note: pure parts, no Obsidian.
 import { localDate } from "../src/dates";
 import { cleanDevice, journalFile, parseJournal, sessionLine, Sitting } from "../src/sessions";
+import { canonical, cleanName, renamed, sameName, tidy, toggled } from "../src/collections";
+import { sizeText, trashText } from "../src/delete-text";
 import { arrange, sessionTime, shelfOf, type Entry } from "../src/library-data";
 import { pick, norm } from "../src/library-ui";
 import { baseBlock } from "../src/library-note";
@@ -111,6 +113,11 @@ import { check, same } from "./check";
 	same("filter: a collection", pick(m, "", { kind: "collection", name: "Герметизм" }).map((b) => b.title), ["Новая", "Ёлка дочитана"]);
 	same("filter: a shelf and a search", pick(m, "давно", { kind: "shelf", shelf: "читаю" }).map((b) => b.title), ["Б читаю давно"]);
 	check("shelf of a status", shelfOf("читаю") === "читаю" && shelfOf("дочитал") === "дочитал" && shelfOf(undefined) === "не начал" && shelfOf("хочу") === "не начал");
+	const cased = arrange([
+		e("Первая", "читаю", { lastRead: 9, collections: ["алхимия"] }),
+		e("Вторая", "не начал", { collections: ["Алхимия", "АЛХИМИЯ"] }),
+	], null);
+	same("collections: one whatever the case, under the name met first", cased.collections.map((c) => `${c.name}:${c.books.length}`), ["алхимия:2"]);
 	check("session time", sessionTime("2026-11-27", "14:05") === new Date(2026, 10, 27, 14, 5).getTime());
 }
 
@@ -123,4 +130,26 @@ import { check, same } from "./check";
 	check("base: shelves by status, Cyrillic names in brackets", b.includes(`- 'note["Статус"] == "не начал"'`));
 	check("base: covers as pictures", (b.match(/image: note\.Обложка/g) ?? []).length === 4 && b.includes("imageFit: contain"));
 	check("base: a folder with a quote stays valid YAML", baseBlock("Мои 'книги'").includes(`- 'file.inFolder("Мои ''книги''")'`));
+}
+
+// ── collections: names in the cards ──
+{
+	same("collections: a name cleaned", cleanName("  Русская   классика "), "Русская классика");
+	check("collections: one whatever the case and «ё»", sameName("Ёлки", "елки") && sameName("АЛХИМИЯ", " алхимия ") && !sameName("Алхимия", "Алхимики"));
+	same("collections: the library's spelling wins", canonical("алхимия", ["Герметизм", "Алхимия"]), "Алхимия");
+	same("collections: a new name stays as typed, cleaned", canonical("  Новая   полка ", ["Алхимия"]), "Новая полка");
+	same("collections: in, at the end", toggled(["Алхимия"], "Герметизм", true), ["Алхимия", "Герметизм"]);
+	same("collections: in again changes nothing", toggled(["Алхимия"], "алхимия", true), ["Алхимия"]);
+	same("collections: out, whatever the case", toggled(["Алхимия", "Герметизм"], "алхимия", false), ["Герметизм"]);
+	same("collections: renamed in place", renamed(["Отцы", "Алхимия", "Герметизм"], "алхимия", "Химия"), ["Отцы", "Химия", "Герметизм"]);
+	same("collections: renamed into one the card has: kept once", renamed(["Алхимия", "Герметизм"], "Алхимия", "Герметизм"), ["Герметизм"]);
+	same("collections: tidy", tidy([" А ", "", "а", "Б"]), ["А", "Б"]);
+}
+
+// ── deleting a book: the words ──
+{
+	same("size: kilobytes", sizeText(740 * 1024), "740 КБ");
+	same("size: a tiny file is a kilobyte", sizeText(20), "1 КБ");
+	same("size: megabytes with a comma", sizeText(Math.round(2.43 * 1024 * 1024)), "2,4 МБ");
+	check("trash: Obsidian's own, the device's, for good", trashText("local").includes(".trash") && trashText("system").includes("корзину устройства") && trashText("none").includes("насовсем"));
 }

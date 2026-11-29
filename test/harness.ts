@@ -337,4 +337,18 @@ function scrollZoomed(left: number, top: number) {
 	return zoom();
 }
 
-(window as unknown as { H: unknown }).H = { turning, pdfInfo, tint, chapters, open, step, goTo, update, docInfo, pwned, clickInBook, submitForm, cspProbe, summary, settle, bookFile, unreadable, covers, zoom, scrollZoomed };
+/**
+ * The book closes while its page still turns and new styles still land, as when it is deleted
+ * from the library: what was on its way finds no book and stops. Errors show up as page errors.
+ */
+async function closeMidway() {
+	const core = state.core!;
+	core.update({ ...state.settings, fontSize: state.settings.fontSize + 5 }, state.theme, readLook(host()));
+	void core.next().catch(() => undefined);
+	core.destroy();
+	state.core = null;
+	await settle(900);
+	return true;
+}
+
+(window as unknown as { H: unknown }).H = { turning, pdfInfo, tint, chapters, open, step, goTo, update, docInfo, pwned, clickInBook, submitForm, cspProbe, summary, settle, bookFile, unreadable, covers, zoom, scrollZoomed, closeMidway };

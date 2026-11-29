@@ -121,8 +121,12 @@ const loaded = await p.evaluate(async ({ BOOK, CARD }) => {
 	window.app = window.__makeApp([
 		{ path: "01 Permanent Notes/009 Библиотека.md", data: "", fm: {} },
 		{ path: BOOK, data: book },
-		{ path: CARD, data: "---\n---\n", fm: { "Название": "Светлый град", "Автор": ["Тест Тестов"], "Статус": "читаю", "Прогресс": 30, "Файл": `[[${BOOK}]]`, "Формат": "epub", "Коллекции": ["Проверка"] } },
+		{ path: CARD, data: "---\n---\n", fm: { "Название": "Светлый град", "Автор": ["Тест Тестов"], "Статус": "читаю", "Прогресс": 30, "Файл": `[[${BOOK}]]`, "Формат": "epub", "Коллекции": ["Проверка"], "Обложка": "[[Тест Тестов — Светлый град (обложка).jpg]]", "Конспект": "[[Тест Тестов — Светлый град (конспект)]]" } },
+		{ path: "06 Other/Archive/Files/Тест Тестов — Светлый град (обложка).jpg", data: new ArrayBuffer(8) },
+		{ path: "03 Resources/Литература/Конспекты/Тест Тестов — Светлый град (конспект).md", data: "## Глава 1\n- **мысль**\n", fm: { "Книга": "[[Тест Тестов — Светлый град]]" } },
 		{ path: "03 Resources/Литература/Книги/Иван Иванов — Не открытая.md", data: "", fm: { "Название": "Не открытая", "Автор": "Иван Иванов", "Статус": "не начал", "Отпечаток": "0123" } },
+		{ path: "03 Resources/Литература/Книги/Пётр Петров — Третья.md", data: "", fm: { "Название": "Третья", "Автор": "Пётр Петров", "Статус": "дочитал", "Отпечаток": "0456", "Конспект": "[[Пётр Петров — Третья (конспект)]]" } },
+		{ path: "03 Resources/Литература/Конспекты/Пётр Петров — Третья (конспект).md", data: "", fm: { "Книга": "[[Пётр Петров — Третья]]" } },
 		{ path: "06 Other/Books/Пробный.pdf", data: new ArrayBuffer(8) },
 		{ path: "Разное/Чужой.pdf", data: new ArrayBuffer(8) },
 	]);
@@ -333,6 +337,163 @@ await p.waitForTimeout(200);
 fs = await screen();
 check("leaving the book brings the bars and the clock back", !fs.on && fs.clock.at(-1) === "show", JSON.stringify(fs));
 await p.evaluate(() => plugin.updateSettings({ fullscreen: false }));
+
+// ── Collections and deleting, through the dashboard's own buttons and menus ──
+const NOT_OPENED = "03 Resources/Литература/Книги/Иван Иванов — Не открытая.md";
+const THIRD = "03 Resources/Литература/Книги/Пётр Петров — Третья.md";
+const fmOf = (path) => p.evaluate((path) => app.vault.getFileByPath(path)?.fm ?? null, path);
+await p.evaluate(async () => {
+	const leaf = app.workspace.getLeavesOfType("ars-library")[0];
+	app.workspace.setActiveLeaf(leaf);
+	await app.workspace.revealLeaf(leaf);
+});
+await p.waitForTimeout(500);
+/** The long press on a book of the dashboard: the menu's items, «!» before a warning one. */
+const bookMenu = (title) => p.evaluate((title) => {
+	const v = app.workspace.getLeavesOfType("ars-library")[0].view;
+	const el = [...v.contentEl.querySelectorAll(".ars-lib-book, .ars-lib-hero-cover")]
+		.find((b) => (b.getAttribute("aria-label") ?? "").replace(/^Продолжить: /, "").startsWith(title));
+	if (!el) return null;
+	el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }));
+	return window.__menus.at(-1).items.map((i) => (i.warning ? "!" : "") + i.title);
+}, title);
+const tapItem = (title) => p.evaluate((title) => window.__menus.at(-1).items.find((i) => i.title === title)?.click?.(), title);
+const modal = () => p.evaluate(() => {
+	const m = [...document.querySelectorAll(".modal-container .modal")].at(-1);
+	return m ? { title: m.querySelector(".modal-title")?.textContent, cls: m.className, text: m.querySelector(".modal-content")?.textContent } : null;
+});
+const inModal = (fn, ...args) => p.evaluate(([fn, args]) => {
+	const m = [...document.querySelectorAll(".modal-container .modal")].at(-1);
+	const type = (input, text) => { input.value = text; input.dispatchEvent(new Event("input")); };
+	const tick = (row) => { const cb = row.querySelector("input[type=checkbox]"); cb.checked = !cb.checked; cb.dispatchEvent(new Event("change")); };
+	const button = (text) => [...m.querySelectorAll("button")].find((b) => b.textContent === text);
+	const rows = () => [...m.querySelectorAll(".ars-coll-row")];
+	const row = (text) => rows().find((r) => r.textContent.includes(text));
+	return new Function("m", "type", "tick", "button", "rows", "row", "args", `return (${fn})(m, type, tick, button, rows, row, ...args)`)(m, type, tick, button, rows, row, args);
+}, [fn.toString(), args]);
+
+let items = await bookMenu("Не открытая");
+check("a book's menu: «В коллекцию…» and «Удалить книгу…»", items?.includes("В коллекцию…") && items?.at(-1) === "!Удалить книгу…", JSON.stringify(items));
+await tapItem("В коллекцию…");
+await p.waitForTimeout(100);
+let dlg = await modal();
+check("«В коллекцию…» opens the book's collections", dlg?.title === "Коллекции" && /Проверка/.test(dlg.text ?? ""), JSON.stringify(dlg));
+await inModal((m, type, tick, button) => {
+	type(m.querySelector(".ars-coll-new input"), "  Алхимия ");
+	button("Создать").click();
+});
+await p.waitForTimeout(150);
+let fm = await fmOf(NOT_OPENED);
+check("a new collection by its name: the book is in it at once", JSON.stringify(fm?.["Коллекции"]) === JSON.stringify(["Алхимия"]), JSON.stringify(fm));
+await inModal((m, type, tick, button, rows, row) => tick(row("Проверка")));
+await p.waitForTimeout(150);
+await inModal((m, type, tick, button, rows, row) => tick(row("Алхимия")));
+await p.waitForTimeout(150);
+fm = await fmOf(NOT_OPENED);
+check("a tap puts the book in, another takes it out", JSON.stringify(fm?.["Коллекции"]) === JSON.stringify(["Проверка"]), JSON.stringify(fm));
+await p.screenshot({ path: join(out, "obsidian-book-collections.png") });
+await inModal((m, type, tick, button) => button("Готово").click());
+
+// «＋ Коллекция»: a name and the books
+await p.evaluate(() => app.workspace.getLeavesOfType("ars-library")[0].view.contentEl.querySelector(".ars-lib-chip.is-add").click());
+await p.waitForTimeout(100);
+dlg = await modal();
+check("«＋ Коллекция» opens a checklist of the books", dlg?.title === "Новая коллекция" && /Светлый град/.test(dlg.text ?? "") && /Не открытая/.test(dlg.text ?? ""), JSON.stringify(dlg));
+const createOff = await inModal((m, type, tick, button) => {
+	type(m.querySelector(".ars-coll-field input"), "Герметизм");
+	return button("Создать").disabled;
+});
+check("…«Создать» waits for a book", createOff === true);
+await p.screenshot({ path: join(out, "obsidian-new-collection.png") });
+await inModal((m, type, tick, button, rows, row) => {
+	tick(row("Светлый град"));
+	tick(row("Не открытая"));
+	button("Создать").click();
+});
+await p.waitForTimeout(900);
+const lib = () => p.evaluate(() => {
+	const v = app.workspace.getLeavesOfType("ars-library")[0].view;
+	return {
+		filter: JSON.stringify(v.ui.filter),
+		title: v.contentEl.querySelector(".ars-lib-results .ars-lib-section-title")?.textContent ?? null,
+		books: [...v.contentEl.querySelectorAll(".ars-lib-results .ars-lib-book-title")].map((b) => b.textContent),
+		tools: [...v.contentEl.querySelectorAll(".ars-lib-collection-tools button")].map((b) => b.textContent),
+		all: [...v.contentEl.querySelectorAll(".ars-lib-book-title, .ars-lib-hero-title")].map((b) => b.textContent),
+	};
+});
+let page = await lib();
+fm = await fmOf(CARD);
+check("the new collection is in both cards, its page is open", page.title === "Герметизм" && page.books.length === 2
+	&& fm?.["Коллекции"]?.includes("Герметизм") && (await fmOf(NOT_OPENED))?.["Коллекции"]?.includes("Герметизм"), JSON.stringify(page));
+check("…with its buttons", page.tools.join("|") === "Добавить книги|Переименовать|Удалить коллекцию", page.tools.join("|"));
+await p.screenshot({ path: join(out, "obsidian-collection-page.png") });
+items = await bookMenu("Не открытая");
+check("on a collection's page a book can be taken out of it", items?.includes("Убрать из «Герметизм»"), JSON.stringify(items));
+
+// Rename, then delete the collection
+await p.evaluate(() => app.workspace.getLeavesOfType("ars-library")[0].view.contentEl.querySelector('[data-action="rename"]').click());
+await p.waitForTimeout(100);
+await inModal((m, type, tick, button) => {
+	type(m.querySelector(".ars-coll-field input"), "Герметика");
+	button("Переименовать").click();
+});
+await p.waitForTimeout(900);
+page = await lib();
+check("renamed in every card, the page follows", page.title === "Герметика" && (await fmOf(CARD))?.["Коллекции"]?.includes("Герметика")
+	&& !(await fmOf(NOT_OPENED))?.["Коллекции"]?.includes("Герметизм"), JSON.stringify({ page, fm: await fmOf(NOT_OPENED) }));
+await p.evaluate(() => app.workspace.getLeavesOfType("ars-library")[0].view.contentEl.querySelector('[data-action="delete"]').click());
+await p.waitForTimeout(100);
+dlg = await modal();
+check("deleting a collection says the books stay", dlg?.title === "Удалить коллекцию" && /Книги останутся/.test(dlg.text ?? ""), JSON.stringify(dlg));
+await inModal((m) => m.querySelector(".ars-dialog-buttons .mod-warning").click());
+await p.waitForTimeout(900);
+page = await lib();
+check("the collection is gone from the cards, the books are not", JSON.stringify((await fmOf(CARD))?.["Коллекции"]) === JSON.stringify(["Проверка"])
+	&& JSON.stringify((await fmOf(NOT_OPENED))?.["Коллекции"]) === JSON.stringify(["Проверка"]) && page.filter === JSON.stringify({ kind: "all" }), JSON.stringify(page));
+
+// Deleting a book: the outline only when asked
+items = await bookMenu("Третья");
+await tapItem("Удалить книгу…");
+await p.waitForTimeout(100);
+dlg = await modal();
+check("«Удалить книгу…» says what goes", dlg?.title === "Удалить книгу" && /Карточка/.test(dlg.text ?? "") && /И конспект/.test(dlg.text ?? "") && /корзину/.test(dlg.text ?? ""), JSON.stringify(dlg));
+await inModal((m) => {
+	const cb = m.querySelector(".ars-confirm-option input");
+	cb.checked = true;
+	m.querySelector(".ars-dialog-buttons .mod-warning").click();
+});
+await p.waitForTimeout(900);
+let trashed = await p.evaluate(() => window.__trashed ?? []);
+check("with «И конспект»: the card and the outline go", trashed.includes(THIRD) && trashed.includes("03 Resources/Литература/Конспекты/Пётр Петров — Третья (конспект).md"), JSON.stringify(trashed));
+page = await lib();
+check("…and the book leaves the dashboard", !page.all.includes("Третья"), JSON.stringify(page.all));
+
+// The book being read: its tab closes first, its files go, the outline stays
+await p.evaluate(async () => {
+	const leaf = app.workspace.newLeaf();
+	await plugin.openBook(app.vault.getFileByPath(window.__book), leaf);
+	app.workspace.setActiveLeaf(app.workspace.getLeavesOfType("ars-library")[0]);
+});
+await p.waitForTimeout(2500);
+const readersBefore = await p.evaluate(() => app.workspace.getLeavesOfType("ars-reader").filter((l) => l.view.file?.path === window.__book).length);
+items = await bookMenu("Светлый град");
+await tapItem("Удалить книгу…");
+await p.waitForTimeout(100);
+dlg = await modal();
+check("the book's file and cover are listed", /Файл книги/.test(dlg?.text ?? "") && /Обложка/.test(dlg?.text ?? "") && /КБ/.test(dlg?.text ?? ""), JSON.stringify(dlg));
+await p.screenshot({ path: join(out, "obsidian-delete-book.png") });
+await inModal((m) => m.querySelector(".ars-dialog-buttons .mod-warning").click());
+await p.waitForTimeout(1500);
+trashed = await p.evaluate(() => window.__trashed ?? []);
+const readersAfter = await p.evaluate(() => app.workspace.getLeavesOfType("ars-reader").filter((l) => l.view.file?.path === window.__book).length);
+check("every open tab of the book closes before its files go", readersBefore >= 1 && readersAfter === 0, JSON.stringify({ readersBefore, readersAfter }));
+check("card, book and cover deleted; the outline kept", [CARD, BOOK, "06 Other/Archive/Files/Тест Тестов — Светлый град (обложка).jpg"].every((f) => trashed.includes(f))
+	&& !trashed.includes("03 Resources/Литература/Конспекты/Тест Тестов — Светлый град (конспект).md")
+	&& await p.evaluate(() => !!app.vault.getFileByPath("03 Resources/Литература/Конспекты/Тест Тестов — Светлый град (конспект).md")), JSON.stringify(trashed));
+const notices2 = await p.evaluate(() => window.__notices);
+check("a notice says the book is deleted", notices2.some((n) => /Светлый град» удалена/.test(n)), notices2.slice(-3).join(" | "));
+page = await lib();
+check("the dashboard has the one book left, on its shelf and in its collection", JSON.stringify([...new Set(page.all)]) === JSON.stringify(["Не открытая"]), JSON.stringify(page.all));
 
 // Off and on again: nothing is registered twice, the library comes back
 const reload = await p.evaluate(async () => {

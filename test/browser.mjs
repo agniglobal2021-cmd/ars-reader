@@ -335,6 +335,8 @@ async function pinch(p, at, from, to, { steps = 12, every = 16 } = {}) {
 	await H(p, "settle", 700);
 	s = await H(p, "summary");
 	check("slide: no curl, the page still turns", during === false && s.last.fraction > g0, `${during} ${g0} → ${s.last.fraction}`);
+	// deleted from the library while a page slides and a new size lands: nothing throws after
+	check("a book closed mid-turn and mid-restyle", await H(p, "closeMidway"));
 	await p.context().close();
 }
 {

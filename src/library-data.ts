@@ -3,6 +3,7 @@
 
 import type { App, TFile } from "obsidian";
 import type { Cards } from "./card";
+import { sameName, tidy } from "./collections";
 import type { Logged } from "./journal";
 import { norm, type Shelf, type UiBook, type UiModel } from "./library-ui";
 import { get, list, progressOf, statusOf, STATUS } from "./props";
@@ -86,11 +87,11 @@ export function arrange(entries: Entry[], stats: ReadingStats | null): UiModel {
 	const fresh = entries.filter((e) => e.status === "не начал").sort((a, b) => b.added - a.added || byTitle(a, b));
 	const done = entries.filter((e) => e.status === "дочитал")
 		.sort((a, b) => b.finished.localeCompare(a.finished) || b.lastRead - a.lastRead || byTitle(a, b));
+	// «алхимия» and «Алхимия» are one collection, under the name met first
 	const names = new Map<string, Entry[]>();
 	for (const e of [...reading, ...fresh, ...done]) {
-		for (const c of e.collections) {
-			const key = c.trim();
-			if (!key) continue;
+		for (const c of tidy(e.collections)) {
+			const key = [...names.keys()].find((k) => sameName(k, c)) ?? c;
 			if (!names.has(key)) names.set(key, []);
 			names.get(key)!.push(e);
 		}

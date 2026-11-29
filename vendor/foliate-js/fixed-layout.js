@@ -943,6 +943,9 @@ export class FixedLayout extends HTMLElement {
     }
     destroy() {
         this.#observer.unobserve(this)
+        // ars-reader: nothing keeps running for a book that is closed
+        clearTimeout(this.#prepareTimer)
+        this.#stopGlide()
     }
 }
 

@@ -10,6 +10,7 @@ import { annotationOf, isOldBody, newBody, splitFrontmatter, withAnnotation, wit
 import { partialMd5 } from "../src/fingerprint";
 import { stem } from "../src/formats";
 import { planNames } from "../src/names";
+import { renamed, toggled } from "../src/collections";
 import { get, migrateCard, migrateOutline, needsMigration, progressOf, reorder, yearOf } from "../src/props";
 import { clampSettings, DEFAULT_SETTINGS, type ReaderSettings } from "../src/settings";
 import { check, eq, report, same } from "./check";
@@ -340,7 +341,7 @@ const fields = (over: Partial<BookFields> = {}): BookFields => ({
 	check("adopted: body untouched", v.body(wish) === "Хочу прочитать.\n");
 	check("adopted note is now found by the book", cards.find(book, "nope")?.path === wish.path);
 	check("and is no longer free", cards.byName("Михаил Булгаков — Мастер и Маргарита") === null && !cards.candidates("Мастер и Маргарита").some((c) => c.file === wish));
-	same("collections of the library, most used first", (v.add("Л/Книги/Ещё.md", { Коллекции: ["Русское"] }), cards.collections()), ["Русское", "Классика"]);
+	same("collections of the library's cards, most used first", (v.add("Л/Книги/Ещё.md", { Коллекции: ["Русское"], Отпечаток: "fpE" }), cards.collections()), ["Русское", "Классика"]);
 
 	// «Данные книги»: what you changed replaces, an emptied field goes
 	await cards.write(wish, { ...(await cards.fields(wish)), ISBN: "", publisher: "", status: STATUS.done, collections: [] }, new Set<Field>(["publisher", "status", "collections"]));
@@ -466,6 +467,30 @@ const fields = (over: Partial<BookFields> = {}): BookFields => ({
 	const legacy = v.add("Заметки/Старый.md", { book: "[[Иван Тестов — Вторая]]" });
 	v.fm(card2)["Конспект"] = "[[Старый]]";
 	check("an outline with the old «book» is still found", cards.isOutline(legacy) && cards.cardOf(legacy) === card2);
+}
+
+// ── collections in the cards ──
+{
+	const v = fakeApp();
+	const cards = new Cards(v.app, { folders: () => DIRS });
+	v.add("а.epub");
+	v.add("б.epub");
+	v.add("в.epub");
+	const a = v.add("Л/Книги/А.md", { "Файл": "[[а.epub]]", "Коллекции": ["Алхимия", "Отцы"] });
+	const b = v.add("Л/Книги/Б.md", { "Файл": "[[б.epub]]", "Коллекции": ["алхимия"] });
+	const c = v.add("Л/Книги/В.md", { "Файл": "[[в.epub]]" });
+	const note = v.add("Заметки/Не книга.md", { "Коллекции": ["Алхимия"] });
+	same("collections: of cards only, one whatever the case, the biggest first", cards.collectionCounts(), [{ name: "Алхимия", count: 2 }, { name: "Отцы", count: 1 }]);
+	same("collections: the cards of one", cards.inCollection("АЛХИМИЯ").map((f) => f.path), [a.path, b.path]);
+	await cards.setCollections(c, ["  Новая  ", "новая", ""]);
+	same("collections: written cleaned and once", v.fm(c)["Коллекции"], ["Новая"]);
+	await cards.setCollections(c, []);
+	check("collections: none left, no property", !("Коллекции" in v.fm(c)));
+	const n = await cards.editCollection("алхимия", (l) => renamed(l, "алхимия", "Химия"));
+	check("collections: renamed in every card", n === 2 && eq(v.fm(a)["Коллекции"], ["Химия", "Отцы"]) && eq(v.fm(b)["Коллекции"], ["Химия"]), JSON.stringify([v.fm(a), v.fm(b)]));
+	check("collections: a note that is not a card is left alone", eq(v.fm(note)["Коллекции"], ["Алхимия"]));
+	await cards.editCollection("Химия", (l) => toggled(l, "Химия", false));
+	check("collections: deleted from every card, the books stay", eq(v.fm(a)["Коллекции"], ["Отцы"]) && !("Коллекции" in v.fm(b)) && v.files.has(b.path));
 }
 
 report();

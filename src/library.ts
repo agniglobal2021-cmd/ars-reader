@@ -29,6 +29,17 @@ export function fieldsFrom(d: BookData, status: Status): BookFields {
 	};
 }
 
+/** What deleting a book takes away. */
+export interface BookFiles {
+	card: TFile;
+	book: TFile | null;
+	/** The cover Читальня made for this card. A picture of yours elsewhere stays. */
+	cover: TFile | null;
+	outline: TFile | null;
+	/** Notes of yours that link to the card: the journal and the book's own files do not count. */
+	links: number;
+}
+
 interface Picked {
 	bytes: Uint8Array;
 	name: string;
@@ -271,15 +282,74 @@ export class Library {
 		return inFolder(file.path, this.settings.coversFolder) && /\(обложка\)(?: \d+)?$/.test(file.basename) && !this.shown(file, card);
 	}
 
-	/** To the trash the way your settings say (Obsidian 1.6.6 and later), else to the system trash. */
+	/** An old cover to the trash; if it will not go, it stays and nothing else stops. */
 	private async trash(file: TFile): Promise<void> {
 		try {
-			const fm = this.app.fileManager as { trashFile?: (f: TFile) => Promise<void> };
-			if (fm.trashFile) await fm.trashFile.call(this.app.fileManager, file);
-			else await this.app.vault.trash(file, true);
+			await this.remove(file);
 		} catch (e) {
 			console.error("[ars-reader] old cover", e);
 		}
+	}
+
+	/**
+	 * To the trash the way your settings say (Obsidian 1.6.6 and later), else to the system trash.
+	 * False when Obsidian could not move it there: it says so itself.
+	 */
+	private async remove(file: TFile): Promise<boolean> {
+		const fm = this.app.fileManager as { trashFile?: (f: TFile) => Promise<unknown> };
+		if (fm.trashFile) return (await fm.trashFile.call(this.app.fileManager, file)) !== false;
+		await this.app.vault.trash(file, true);
+		return true;
+	}
+
+	/** «Удалённые файлы» in Obsidian's settings: "system", "local" or "none". */
+	trashOption(): string | undefined {
+		const fm = this.app.fileManager as { getTrashOption?: () => string };
+		const vault = this.app.vault as { getConfig?: (key: string) => unknown };
+		const option = fm.getTrashOption?.() ?? vault.getConfig?.("trashOption");
+		return typeof option === "string" ? option : undefined;
+	}
+
+	// ── «Удалить книгу» ──
+
+	/** What deleting the book takes away, for the dialog and then for the deletion. */
+	filesOf(card: TFile): BookFiles {
+		const book = this.cards.linkedBook(card);
+		const picture = this.cards.cover(card);
+		const outline = this.cards.outlineOf(card);
+		const own = new Set([card, book, picture, outline].filter((f): f is TFile => !!f).map((f) => f.path));
+		const cover = picture && this.ownCover(picture, card) && !this.linkedFrom(picture, own) ? picture : null;
+		return { card, book, cover, outline, links: this.linksTo(card, own) };
+	}
+
+	/** Notes besides the book's own files and the reading journal that link to the file. */
+	private linksTo(file: TFile, own: Set<string>): number {
+		const links = this.app.metadataCache.resolvedLinks;
+		const journal = this.settings.journalFolder;
+		let n = 0;
+		for (const src in links) if (!own.has(src) && !inFolder(src, journal) && links[src]?.[file.path]) n++;
+		return n;
+	}
+
+	/**
+	 * The book goes with its files: the card, the book's file, the cover Читальня made, and the
+	 * outline when you say so. Tabs with the book close first: the reader writes its place into the
+	 * card on closing, and must not do it after the card is gone. Returns the names that stayed.
+	 */
+	async deleteBook(files: BookFiles, withOutline: boolean): Promise<string[]> {
+		await this.plugin.closeBook(files.book);
+		const failed: string[] = [];
+		for (const f of [files.card, files.book, files.cover, withOutline ? files.outline : null]) {
+			if (!f || !this.app.vault.getAbstractFileByPath(f.path)) continue;
+			try {
+				if (!(await this.remove(f))) failed.push(`«${f.name}»`);
+			} catch (e) {
+				console.error("[ars-reader] delete", f.path, e);
+				failed.push(`«${f.name}»`);
+			}
+		}
+		this.plugin.coverTried.delete(files.card.path);
+		return failed;
 	}
 
 	/**

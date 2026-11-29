@@ -23,6 +23,9 @@ Only the modules the reader uses are copied. Changes against upstream:
   page. `paper`/`paper-dark` attributes give the colour of the page's back.
 - `paginator.js`, `fixed-layout.js`: `drag="off"` — a drag does not turn the page; taps and keys
   still do.
+- `paginator.js`: a book closed while a page still turns or new styles still land does not throw:
+  the late steps find no view and stop. `fixed-layout.js`: closing stops the preloading timer and
+  the glide of a zoomed page.
 - `fixed-layout.js`: two-finger zoom, up to 5×. The sheet scales under the fingers and is redrawn
   sharp when they lift, the point between them staying put; the second finger is taken from
   `touches` of the first move, where Chromium may first report it. A zoomed page pans with one

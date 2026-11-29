@@ -107,6 +107,35 @@ async function open(options, file, label) {
 	check("library: a shelf as a grid", (await S(p, "count", ".ars-lib-results .ars-lib-book")) === 3);
 	await S(p, "chip", "Все");
 
+	// Collections: made, managed and found where a finger looks for them
+	const chips = await S(p, "texts", ".ars-lib-chip");
+	check("library: «＋ Коллекция» ends the chips", chips.at(-1) === "Коллекция" && (await S(p, "count", ".ars-lib-chip.is-add")) === 1, chips.join("|"));
+	check("library: «⋯» by every collection's row", (await S(p, "count", '.ars-lib-shelf[data-shelf^="c:"] .ars-lib-more')) === 4
+		&& (await S(p, "count", '.ars-lib-shelf:not([data-shelf^="c:"]) .ars-lib-more')) === 0);
+	await S(p, "addChip");
+	await S(p, "more", 0);
+	await S(p, "chipMenu", "Алхимия");
+	check("library: a long press on a collection's chip asks what to do, and does not filter", (await S(p, "active")).join() === "Все", (await S(p, "active")).join());
+	await S(p, "chip", "Алхимия");
+	check("library: a collection's page has its buttons", (await S(p, "texts", ".ars-lib-collection-tools button")).join("|") === "Добавить книги|Переименовать|Удалить коллекцию",
+		(await S(p, "texts", ".ars-lib-collection-tools button")).join("|"));
+	await shot(p, "22b-library-collection-tools");
+	for (const what of ["books", "rename", "delete"]) await S(p, "tool", what);
+	await S(p, "chip", "Дочитал");
+	check("library: a shelf has no collection buttons", (await S(p, "count", ".ars-lib-collection-tools")) === 0);
+	await S(p, "chip", "Все");
+	await S(p, "showCollection", "Новая");
+	check("library: a collection just made shows at once, while its cards are written",
+		(await S(p, "texts", ".ars-lib-results .ars-lib-section-title"))[0] === "Новая" && (await S(p, "texts", ".ars-lib-nothing"))[0] === "Записываю…");
+	await S(p, "remodel");
+	check("library: …and is not dropped by a redraw that is too early", (await S(p, "filter")) === JSON.stringify({ kind: "collection", name: "Новая" }), await S(p, "filter"));
+	await S(p, "chip", "Все");
+	const managed = await S(p, "calls");
+	check("library: the collection buttons and menus do what they say",
+		["newCollection", "collectionMenu:Отцы церкви", "collectionMenu:Алхимия", "collection:Алхимия:books", "collection:Алхимия:rename", "collection:Алхимия:delete"]
+			.every((c, i) => managed[i] === c), managed.join(", "));
+	await S(p, "clearCalls");
+
 	await S(p, "tapFirst", '[data-shelf="fresh"] .ars-lib-book');
 	await S(p, "press", '[data-shelf="done"] .ars-lib-book', 600);
 	await S(p, "tapFirst", ".ars-lib-continue");

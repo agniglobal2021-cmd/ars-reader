@@ -4,17 +4,28 @@
 import { FileView, Menu, Notice, setIcon, type TFile, type WorkspaceLeaf } from "obsidian";
 import { formatOf } from "./book-meta";
 import { topChapters } from "./chapters";
+import { hasName, renamed, toggled } from "./collections";
+import { booksText, CollectionBooksModal, openBookCollections, RenameCollectionModal, type PickBook } from "./collections-ui";
+import { confirmDeleteBook } from "./delete-book";
+import { ConfirmModal } from "./dialogs";
 import { MIME } from "./formats";
 import { arrange, collectBooks, type Entry } from "./library-data";
-import { LibraryUi, type UiBook } from "./library-ui";
+import { LibraryUi, type CollectionAction, type Point, type UiBook } from "./library-ui";
 import type ReaderPlugin from "./main";
 import { inFolder } from "./names";
 import { openBookFile } from "./open-book";
 import { skeletonCount } from "./outline/doc";
 import { STATUS, type Status } from "./props";
-import { readingStats, type ReadingStats } from "./stats";
+import { plural, readingStats, type ReadingStats } from "./stats";
 
 export const LIBRARY_VIEW = "ars-library";
+
+/** Icons of the page, with the names older Obsidians know them by. */
+const ICONS: Record<string, string[]> = {
+	ellipsis: ["ellipsis", "more-horizontal"],
+	"trash-2": ["trash-2", "trash"],
+	pencil: ["pencil", "edit"],
+};
 
 /** A book file bigger than this is not opened just for its cover. */
 const COVER_MAX_BYTES = 150 * 1024 * 1024;
@@ -59,7 +70,10 @@ export class LibraryView extends FileView {
 			open: (b) => void this.readBook(b),
 			menu: (b, at) => this.menu(b, at),
 			add: () => this.plugin.library.openAdd(),
-		}, (el, name) => setIcon(el, this.plugin.icon([name])));
+			newCollection: () => this.newCollection(),
+			collection: (name, what) => this.collectionAction(name, what),
+			collectionMenu: (name, at) => this.collectionMenu(name, at),
+		}, (el, name) => setIcon(el, this.plugin.icon(ICONS[name] ?? [name])));
 		const { metadataCache, vault } = this.app;
 		this.registerEvent(metadataCache.on("changed", (file) => {
 			if (this.matters(file)) this.schedule();
@@ -86,6 +100,7 @@ export class LibraryView extends FileView {
 
 	onPaneMenu(menu: Menu, source: string): void {
 		menu.addItem((i) => i.setTitle("Добавить книгу").setIcon("plus").onClick(() => this.plugin.library.openAdd()));
+		menu.addItem((i) => i.setTitle("Новая коллекция").setIcon(this.plugin.icon(["folder-plus", "plus"])).onClick(() => this.newCollection()));
 		menu.addItem((i) => i.setTitle("Обновить").setIcon("refresh-cw").onClick(() => void this.refresh()));
 		const file = this.file;
 		if (file) {
@@ -190,10 +205,136 @@ export class LibraryView extends FileView {
 					new Notice("Читальня: полка не поменялась.");
 				})));
 		}
+		m.addSeparator();
+		m.addItem((i) => i.setTitle("В коллекцию…").setIcon(this.plugin.icon(["folder-plus", "plus"]))
+			.onClick(() => openBookCollections(this.app, this.plugin.cards, e.card, e.card.basename)));
+		const f = this.ui?.filter;
+		if (f?.kind === "collection" && hasName(e.collections, f.name)) {
+			m.addItem((i) => i.setTitle(`Убрать из «${f.name}»`).setIcon(this.plugin.icon(["folder-minus", "minus"]))
+				.onClick(() => void this.takeOut(e, f.name)));
+		}
 		if (!e.coverFile && e.book) {
-			m.addSeparator();
 			m.addItem((i) => i.setTitle("Обложка из книги").setIcon("image").onClick(() => void this.coverFor(e, true)));
 		}
+		m.addSeparator();
+		m.addItem((i) => i.setTitle("Удалить книгу…").setIcon(this.plugin.icon(ICONS["trash-2"])).setWarning(true)
+			.onClick(() => confirmDeleteBook(this.plugin, e.card)));
+		m.showAtPosition(at);
+	}
+
+	// ── collections ──
+
+	/** The library's books for a checklist, by title. */
+	private pickBooks(): PickBook[] {
+		return [...this.entries]
+			.sort((a, b) => a.title.localeCompare(b.title, "ru"))
+			.map((e) => ({ id: e.id, title: e.title, author: e.author, cover: e.cover, collections: e.collections }));
+	}
+
+	/** «＋ Коллекция»: a name and the books for it; then its page. */
+	private newCollection(): void {
+		new CollectionBooksModal(this.app, {
+			name: "",
+			names: this.plugin.cards.collections(),
+			books: this.pickBooks(),
+			save: async (name, chosen) => {
+				await this.putIn(name, chosen, false);
+				this.ui?.showCollection(name);
+				new Notice(`Читальня: коллекция «${name}» — ${booksText(chosen.size)}.`, 5000);
+			},
+		}).open();
+	}
+
+	/**
+	 * The ticked books go into the collection. `exact`: the unticked ones leave it (its own
+	 * checklist); otherwise they stay as they are.
+	 */
+	private async putIn(name: string, chosen: ReadonlySet<string>, exact: boolean): Promise<void> {
+		const { cards } = this.plugin;
+		for (const e of this.entries) {
+			if (!this.app.vault.getFileByPath(e.card.path)) continue;
+			const now = cards.collectionsOf(e.card);
+			const want = chosen.has(e.id);
+			if (hasName(now, name) === want || (!want && !exact)) continue;
+			await cards.setCollections(e.card, toggled(now, name, want));
+		}
+	}
+
+	private async takeOut(e: Entry, name: string): Promise<void> {
+		const { cards } = this.plugin;
+		try {
+			await cards.setCollections(e.card, toggled(cards.collectionsOf(e.card), name, false));
+		} catch (err) {
+			console.error("[ars-reader] collection", err);
+			new Notice("Читальня: книга осталась в коллекции.");
+		}
+	}
+
+	private collectionAction(name: string, what: CollectionAction): void {
+		if (what === "books") this.collectionBooks(name);
+		else if (what === "rename") this.renameCollection(name);
+		else this.deleteCollection(name);
+	}
+
+	/** The collection's checklist: tick to put a book in, untick to take it out. */
+	private collectionBooks(name: string): void {
+		new CollectionBooksModal(this.app, {
+			name,
+			names: this.plugin.cards.collections(),
+			books: this.pickBooks(),
+			save: async (n, chosen) => {
+				await this.putIn(n, chosen, true);
+				if (!chosen.size && this.ui?.filter.kind === "collection") this.ui.setFilter({ kind: "all" });
+			},
+		}).open();
+	}
+
+	private renameCollection(name: string): void {
+		new RenameCollectionModal(this.app, {
+			from: name,
+			names: this.plugin.cards.collections(),
+			submit: async (to) => {
+				await this.plugin.cards.editCollection(name, (list) => renamed(list, name, to));
+				this.ui?.showCollection(to);
+			},
+		}).open();
+	}
+
+	/** The collection goes from every card; the books stay. */
+	private deleteCollection(name: string): void {
+		const n = this.plugin.cards.inCollection(name).length;
+		new ConfirmModal(this.app, {
+			title: "Удалить коллекцию",
+			cta: "Удалить коллекцию",
+			working: "Удаляю…",
+			warning: true,
+			body: (el) => {
+				el.createEl("p", { text: `Коллекции «${name}» не станет.` });
+				el.createEl("p", {
+					cls: "ars-reader-muted",
+					text: `Книги останутся в библиотеке: у ${n} ${plural(n, "карточки", "карточек", "карточек")} уйдёт только эта коллекция.`,
+				});
+			},
+			run: async () => {
+				await this.plugin.cards.editCollection(name, (list) => toggled(list, name, false));
+				if (this.ui?.filter.kind === "collection") this.ui.setFilter({ kind: "all" });
+			},
+		}).open();
+	}
+
+	/** A long press on a collection's chip, «⋯» by its row. */
+	private collectionMenu(name: string, at: Point): void {
+		const ui = this.ui;
+		const m = new Menu();
+		if (!(ui?.filter.kind === "collection" && ui.filter.name === name)) {
+			m.addItem((i) => i.setTitle("Открыть").setIcon(this.plugin.icon(["folder-open", "folder"]))
+				.onClick(() => ui?.setFilter({ kind: "collection", name })));
+		}
+		m.addItem((i) => i.setTitle("Добавить книги…").setIcon("plus").onClick(() => this.collectionBooks(name)));
+		m.addItem((i) => i.setTitle("Переименовать…").setIcon(this.plugin.icon(ICONS.pencil)).onClick(() => this.renameCollection(name)));
+		m.addSeparator();
+		m.addItem((i) => i.setTitle("Удалить коллекцию…").setIcon(this.plugin.icon(ICONS["trash-2"])).setWarning(true)
+			.onClick(() => this.deleteCollection(name)));
 		m.showAtPosition(at);
 	}
 

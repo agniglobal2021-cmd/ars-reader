@@ -246,6 +246,19 @@ export default class ReaderPlugin extends Plugin {
 		await leaf.setViewState({ type: VIEW_TYPE, state: { file: file.path }, active: true });
 	}
 
+	/**
+	 * Tabs with the book close before its files go. Each reader writes its place into the card and
+	 * its sitting into the journal while closing; the tab is then removed.
+	 */
+	async closeBook(book: TFile | null): Promise<void> {
+		if (!book) return;
+		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
+			if (!(leaf.view instanceof ReaderView) || leaf.view.file?.path !== book.path) continue;
+			await leaf.setViewState({ type: "empty", state: {} });
+			leaf.detach();
+		}
+	}
+
 	/** The PDF in Obsidian's own viewer, in the same pane. */
 	async openPdfViewer(file: TFile, leaf: WorkspaceLeaf): Promise<void> {
 		this.redirects.showAsIs(leaf, file.path);

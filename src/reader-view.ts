@@ -5,6 +5,7 @@ import { readLook, resolveTheme } from "./book-css";
 import { bookData, formatOf, type BookData } from "./book-meta";
 import { STATUS, type FileFacts, type Position } from "./card";
 import { bookChapters, chapterIndex, chapterOf, type Chapter } from "./chapters";
+import { openBookCollections } from "./collections-ui";
 import { partialMd5 } from "./fingerprint";
 import { BOOK_EXTENSIONS, explainOpenError, MIME, READER_EXTENSIONS } from "./formats";
 import { FULLSCREEN, setFullscreen } from "./fullscreen";
@@ -131,6 +132,11 @@ export class ReaderView extends FileView {
 		menu.addItem((i) => i.setTitle("Вид").setIcon("type").onClick(() => this.openAppearance()));
 		menu.addItem((i) => i.setTitle("Данные книги").setIcon(this.plugin.icon(["square-pen", "pencil-line", "pencil"])).onClick(() => void this.openData()));
 		menu.addItem((i) => i.setTitle("Карточка книги").setIcon("file-text").onClick(() => void this.openCard()));
+		const card = this.card;
+		if (card) {
+			menu.addItem((i) => i.setTitle("В коллекцию…").setIcon(this.plugin.icon(["folder-plus", "plus"]))
+				.onClick(() => openBookCollections(this.app, this.plugin.cards, card, card.basename)));
+		}
 		const file = this.file;
 		if (file?.extension === "pdf") {
 			menu.addItem((i) => i.setTitle("Открыть в просмотрщике PDF").setIcon("file-search").onClick(() => void this.plugin.openPdfViewer(file, this.leaf)));

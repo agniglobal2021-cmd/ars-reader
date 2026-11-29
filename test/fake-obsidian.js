@@ -136,7 +136,15 @@ class Setting { constructor(el) { this.settingEl = el.createDiv("setting-item");
 class PluginSettingTab { constructor(a, p) { this.app = a; this.plugin = p; this.containerEl = createDiv(); } display() {} hide() {} }
 class Modal { constructor(a) { this.app = a; this.containerEl = createDiv("modal-container"); this.modalEl = this.containerEl.createDiv("modal"); this.titleEl = this.modalEl.createDiv("modal-title"); this.contentEl = this.modalEl.createDiv("modal-content"); this.scope = {}; } open() { document.body.append(this.containerEl); this.onOpen?.(); } close() { this.containerEl.detach(); this.onClose?.(); } setTitle(t) { this.titleEl.setText(t); return this; } onOpen() {} onClose() {} }
 class SuggestModal extends Modal { setPlaceholder() {} setInstructions() {} }
-class Menu { constructor() { this.items = []; } addItem(cb) { const it = chain(); cb(it); this.items.push(it); return this; } addSeparator() { return this; } showAtPosition() {} showAtMouseEvent() {} setNoIcon() { return this; } }
+// A menu keeps what was put in it: the tests read the titles and tap the items
+const menuItem = () => {
+	const it = { title: "", disabled: false, checked: null, warning: false, click: null };
+	const set = { setTitle: (v) => { it.title = typeof v === "string" ? v : v?.textContent ?? ""; }, onClick: (f) => { it.click = f; },
+		setDisabled: (v) => { it.disabled = v; }, setChecked: (v) => { it.checked = v; }, setWarning: (v) => { it.warning = v; } };
+	const p = new Proxy(it, { get: (t, k) => (k in set ? (v) => (set[k](v), p) : k in t ? t[k] : () => p) });
+	return p;
+};
+class Menu { constructor() { this.items = []; (window.__menus ??= []).push(this); } addItem(cb) { const it = menuItem(); cb(it); this.items.push(it); return this; } addSeparator() { return this; } showAtPosition() {} showAtMouseEvent() {} setNoIcon() { return this; } }
 class Plugin extends Component {
 	constructor(a, manifest) { super(); this.app = a; this.manifest = manifest; }
 	async loadData() { return window.__pluginData ?? null; } async saveData(d) { window.__pluginData = d; }
@@ -244,7 +252,12 @@ window.__makeApp = function makeApp(entries) {
 		viewRegistry: { viewByType: { markdown: (l) => new O.MarkdownView(l) }, typeByExtension: { md: "markdown", pdf: "pdf" } },
 		commands: {},
 		fileManager: {
-			processFrontMatter: async (f, fn) => { f.fm ??= {}; fn(f.fm); metadataCache.trigger("changed", f); },
+			processFrontMatter: async (f, fn) => {
+				if (files.get(f.path) !== f) throw new Error(`no file ${f.path}`);
+				f.fm ??= {}; fn(f.fm); metadataCache.trigger("changed", f);
+			},
+			// «Удалённые файлы»: whatever the setting, the file leaves the vault
+			trashFile: async (f) => { files.delete(f.path); (window.__trashed ??= []).push(f.path); vault.trigger("delete", f); },
 			renameFile: async () => {}, generateMarkdownLink: (f) => `[[${f.basename}]]`, promptForDeletion: async () => {},
 			getNewFileParent: () => new O.TFolder(""),
 		},

@@ -35,10 +35,21 @@ export interface UiModel {
 	stats: ReadingStats | null;
 }
 
+export type Point = { x: number; y: number };
+
+/** What a collection's page offers: its books, a new name, away with it. */
+export type CollectionAction = "books" | "rename" | "delete";
+
 export interface UiActions {
 	open(b: UiBook): void;
-	menu(b: UiBook, at: { x: number; y: number }): void;
+	menu(b: UiBook, at: Point): void;
 	add(): void;
+	/** «＋ Коллекция»: a new collection and the books for it. */
+	newCollection?(): void;
+	/** The buttons on a collection's page. */
+	collection?(name: string, what: CollectionAction): void;
+	/** What to do with a collection: a long press on its chip, «⋯» by its row. */
+	collectionMenu?(name: string, at: Point): void;
 	/** Something changed that the view keeps between redraws (search, filter). */
 	changed?(): void;
 }
@@ -78,7 +89,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 };
 
 /** Tap opens; a long press (or right click) asks what to do. */
-function pressable(node: HTMLElement, tap: () => void, long: (at: { x: number; y: number }) => void): void {
+function pressable(node: HTMLElement, tap: () => void, long: (at: Point) => void): void {
 	let timer = 0;
 	let start: { x: number; y: number } | null = null;
 	let fired = false;
@@ -191,7 +202,7 @@ function bookEl(b: UiBook, actions: UiActions): HTMLElement {
 	return card;
 }
 
-function sectionHead(title: string, count: number, onAll?: () => void): HTMLElement {
+function sectionHead(title: string, count: number, onAll?: () => void, extra?: HTMLElement): HTMLElement {
 	const head = el("div", "ars-lib-section-head");
 	const h = el("h2", "ars-lib-section-title", title);
 	head.append(h);
@@ -202,13 +213,14 @@ function sectionHead(title: string, count: number, onAll?: () => void): HTMLElem
 		all.addEventListener("click", onAll);
 		head.append(all);
 	}
+	if (extra) head.append(extra);
 	return head;
 }
 
-function shelfEl(key: string, title: string, books: UiBook[], actions: UiActions, onAll: () => void): HTMLElement {
+function shelfEl(key: string, title: string, books: UiBook[], actions: UiActions, onAll: () => void, extra?: HTMLElement): HTMLElement {
 	const section = el("section", "ars-lib-section ars-lib-shelf");
 	section.dataset.shelf = key;
-	section.append(sectionHead(title, books.length, onAll));
+	section.append(sectionHead(title, books.length, onAll, extra));
 	const row = el("div", "ars-lib-row");
 	for (const b of books) row.append(bookEl(b, actions));
 	section.append(row);
@@ -287,13 +299,14 @@ function statsEl(st: ReadingStats | null): HTMLElement {
 	return box;
 }
 
-function chip(label: string, on: boolean, click: () => void, count?: number): HTMLElement {
+function chip(label: string, on: boolean, click: () => void, count?: number, long?: (at: Point) => void): HTMLElement {
 	const b = el("button", `ars-lib-chip${on ? " is-active" : ""}`);
 	b.type = "button";
 	b.setAttribute("aria-pressed", String(on));
 	b.append(el("span", "", label));
 	if (count !== undefined) b.append(el("span", "ars-lib-chip-count", String(count)));
-	b.addEventListener("click", click);
+	if (long) pressable(b, click, long);
+	else b.addEventListener("click", click);
 	return b;
 }
 
@@ -307,6 +320,8 @@ export class LibraryUi {
 	query = "";
 	filter: Filter = { kind: "all" };
 	private model: UiModel = { reading: [], fresh: [], done: [], collections: [], stats: null };
+	/** A collection just made or renamed: its page stays while the cards are being written. */
+	private awaited: { name: string; until: number } | null = null;
 	private readonly chipsEl: HTMLElement;
 	private readonly bodyEl: HTMLElement;
 	readonly scrollEl: HTMLElement;
@@ -351,11 +366,23 @@ export class LibraryUi {
 
 	update(model: UiModel): void {
 		this.model = model;
+		const has = (name: string) => model.collections.some((c) => c.name === name);
+		if (this.awaited && (has(this.awaited.name) || Date.now() > this.awaited.until)) this.awaited = null;
 		// A collection that is gone is no longer a filter
 		const f = this.filter;
-		if (f.kind === "collection" && !model.collections.some((c) => c.name === f.name)) this.filter = { kind: "all" };
+		if (f.kind === "collection" && !has(f.name) && this.awaited?.name !== f.name) this.filter = { kind: "all" };
 		this.drawChips();
 		this.drawBody();
+	}
+
+	/** After a collection was made or renamed: its page, while the cards are still being written. */
+	showCollection(name: string): void {
+		this.awaited = { name, until: Date.now() + 5000 };
+		this.filter = { kind: "collection", name };
+		this.drawChips();
+		this.drawBody();
+		this.scrollEl.scrollTop = 0;
+		this.actions.changed?.();
 	}
 
 	setFilter(f: Filter): void {
@@ -377,9 +404,61 @@ export class LibraryUi {
 				return chip(SHELF_TITLE[s], f.kind === "shelf" && f.shelf === s, () => this.setFilter({ kind: "shelf", shelf: s }), n);
 			}),
 			...m.collections.map((c) => chip(c.name, f.kind === "collection" && f.name === c.name,
-				() => this.setFilter({ kind: "collection", name: c.name }), c.books.length)),
+				() => this.setFilter({ kind: "collection", name: c.name }), c.books.length,
+				this.actions.collectionMenu ? (at) => this.actions.collectionMenu?.(c.name, at) : undefined)),
 		);
+		if (this.actions.newCollection) this.chipsEl.append(this.newCollectionChip());
 		this.chipsEl.classList.toggle("has-collections", m.collections.length > 0);
+	}
+
+	/** «＋ Коллекция», after the collections. */
+	private newCollectionChip(): HTMLElement {
+		const b = el("button", "ars-lib-chip is-add");
+		b.type = "button";
+		b.setAttribute("aria-label", "Новая коллекция");
+		const ic = el("span", "ars-lib-chip-icon");
+		this.icon(ic, "plus");
+		b.append(ic, el("span", "", "Коллекция"));
+		b.addEventListener("click", () => this.actions.newCollection?.());
+		return b;
+	}
+
+	/** «⋯» by a collection's row: what to do with it. */
+	private moreButton(name: string): HTMLElement | undefined {
+		const menu = this.actions.collectionMenu;
+		if (!menu) return undefined;
+		const b = el("button", "ars-lib-more");
+		b.type = "button";
+		b.setAttribute("aria-label", `Коллекция «${name}»: что сделать`);
+		this.icon(b, "ellipsis");
+		b.addEventListener("click", () => {
+			const r = b.getBoundingClientRect();
+			menu(name, { x: r.left, y: r.bottom });
+		});
+		return b;
+	}
+
+	/** A collection's page: add books, rename, delete — in plain sight. */
+	private collectionTools(name: string): HTMLElement | null {
+		const act = this.actions.collection;
+		if (!act) return null;
+		const bar = el("div", "ars-lib-collection-tools");
+		const button = (label: string, iconName: string, what: CollectionAction, cls = "") => {
+			const b = el("button", `ars-lib-button${cls}`);
+			b.type = "button";
+			b.dataset.action = what;
+			const ic = el("span", "ars-lib-button-icon");
+			this.icon(ic, iconName);
+			b.append(ic, el("span", "", label));
+			b.addEventListener("click", () => act(name, what));
+			return b;
+		};
+		bar.append(
+			button("Добавить книги", "plus", "books"),
+			button("Переименовать", "pencil", "rename"),
+			button("Удалить коллекцию", "trash-2", "delete", " mod-warning"),
+		);
+		return bar;
 	}
 
 	/** Horizontal scroll of each shelf, kept across redraws. */
@@ -417,7 +496,13 @@ export class LibraryUi {
 				: this.filter.kind === "collection" ? this.filter.name : "Найдено";
 			const section = el("section", "ars-lib-section ars-lib-results");
 			section.append(sectionHead(title, books.length));
-			if (!books.length) section.append(el("div", "ars-lib-muted ars-lib-nothing", "Ничего не нашлось."));
+			const coll = this.filter.kind === "collection" ? this.filter.name : null;
+			const tools = coll ? this.collectionTools(coll) : null;
+			if (tools) section.append(tools);
+			if (!books.length) {
+				const waiting = coll !== null && this.awaited?.name === coll;
+				section.append(el("div", "ars-lib-muted ars-lib-nothing", waiting ? "Записываю…" : "Ничего не нашлось."));
+			}
 			const grid = el("div", "ars-lib-grid");
 			for (const b of books) grid.append(bookEl(b, this.actions));
 			section.append(grid);
@@ -438,7 +523,8 @@ export class LibraryUi {
 		];
 		for (const [key, title, books, f] of shelves) {
 			if (!books.length) continue;
-			body.append(shelfEl(key, title, books, this.actions, () => this.setFilter(f)));
+			const more = f.kind === "collection" ? this.moreButton(f.name) : undefined;
+			body.append(shelfEl(key, title, books, this.actions, () => this.setFilter(f), more));
 		}
 		requestAnimationFrame(() => {
 			body.querySelectorAll<HTMLElement>(".ars-lib-shelf").forEach((s) => {
