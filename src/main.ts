@@ -2,7 +2,9 @@ import {
 	getIconIds, loadPdfJs, MarkdownView, Notice, Plugin, PluginSettingTab, Setting, TFile,
 	type App, type Editor, type MarkdownFileInfo, type WorkspaceLeaf,
 } from "obsidian";
+import { isCFI } from "../vendor/foliate-js/epubcfi.js";
 import { renderAppearance } from "./appearance";
+import { PLACE_ACTION } from "./bookmarks";
 import { Cards } from "./card";
 import { setFullscreen } from "./fullscreen";
 import { deviceName, Journal, platformName, setDeviceName } from "./journal";
@@ -76,6 +78,9 @@ export default class ReaderPlugin extends Plugin {
 			new Notice(`Читальня: файлы ${taken.join(", ")} уже открывает другой плагин. Отключи его, чтобы читать их здесь.`, 12000);
 		}
 
+		// A bookmark's link: obsidian://ars-reader?book=<fingerprint>&at=<place>
+		this.registerObsidianProtocolHandler(PLACE_ACTION, (params) => void this.openPlace(params.book ?? "", params.at ?? ""));
+
 		this.registerEvent(this.app.workspace.on("file-menu", (menu, file, _source, leaf) => {
 			if (!(file instanceof TFile)) return;
 			if (file.path === this.settings.libraryNote && !(leaf?.view instanceof LibraryView)) {
@@ -139,6 +144,8 @@ export default class ReaderPlugin extends Plugin {
 		this.addCommand({ id: "next-page", name: "Следующая страница", checkCallback: withReader((v) => v.next()) });
 		this.addCommand({ id: "prev-page", name: "Предыдущая страница", checkCallback: withReader((v) => v.prev()) });
 		this.addCommand({ id: "toc", name: "Оглавление", checkCallback: withReader((v) => void v.openToc()) });
+		this.addCommand({ id: "bookmark", name: "Закладка на этой странице", checkCallback: withReader((v) => void v.toggleBookmark()) });
+		this.addCommand({ id: "bookmarks", name: "Закладки", checkCallback: withReader((v) => void v.openToc("bookmarks")) });
 		this.addCommand({ id: "appearance", name: "Вид", checkCallback: withReader((v) => v.openAppearance()) });
 		this.addCommand({ id: "open-card", name: "Карточка книги", checkCallback: withReader((v) => void v.openCard()) });
 		this.addCommand({ id: "open-outline", name: "Конспект книги", checkCallback: withReader((v) => void v.openOutline()) });
@@ -242,8 +249,33 @@ export default class ReaderPlugin extends Plugin {
 		await target.setViewState({ type: LIBRARY_VIEW, state: { file: note.path }, active: true });
 	}
 
-	async openBook(file: TFile, leaf: WorkspaceLeaf = this.app.workspace.getLeaf(false)): Promise<void> {
-		await leaf.setViewState({ type: VIEW_TYPE, state: { file: file.path }, active: true });
+	/** `at`: a place to open at (a bookmark), instead of where you stopped. */
+	async openBook(file: TFile, leaf: WorkspaceLeaf = this.app.workspace.getLeaf(false), at?: string): Promise<void> {
+		await leaf.setViewState({ type: VIEW_TYPE, state: at ? { file: file.path, at } : { file: file.path }, active: true });
+	}
+
+	/**
+	 * A bookmark's link: the book of the fingerprint at the place. An open tab with the book goes
+	 * there; otherwise the book opens in the current pane, and «back» returns to the note.
+	 */
+	async openPlace(fingerprint: string, at: string): Promise<void> {
+		if (!isCFI.test(at)) return;
+		await whenIndexed(this.app);
+		const card = fingerprint ? this.cards.byFingerprint(fingerprint) : null;
+		const book = card ? this.cards.linkedBook(card) : null;
+		if (!book) {
+			new Notice("Читальня: книги этой закладки нет в библиотеке.", 8000);
+			return;
+		}
+		const open = this.app.workspace.getLeavesOfType(VIEW_TYPE)
+			.find((l) => l.view instanceof ReaderView && l.view.file?.path === book.path);
+		if (open?.view instanceof ReaderView) {
+			await this.app.workspace.revealLeaf(open);
+			this.app.workspace.setActiveLeaf(open, { focus: true });
+			open.view.goToPlace(at);
+			return;
+		}
+		await this.openBook(book, this.app.workspace.getLeaf(false), at);
 	}
 
 	/**

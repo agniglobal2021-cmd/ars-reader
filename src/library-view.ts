@@ -2,6 +2,7 @@
 // cards and the reading journal; it is only a window.
 
 import { FileView, Menu, Notice, setIcon, type TFile, type WorkspaceLeaf } from "obsidian";
+import { authorKey } from "./authors";
 import { formatOf } from "./book-meta";
 import { topChapters } from "./chapters";
 import { hasName, renamed, toggled } from "./collections";
@@ -196,6 +197,13 @@ export class LibraryView extends FileView {
 			.onClick(() => void this.openOutline(e)));
 		m.addItem((i) => i.setTitle("Карточка книги").setIcon("file-text")
 			.onClick(() => void this.app.workspace.getLeaf("tab").openFile(e.card)));
+		// The author's folder; a book by several authors offers each of them
+		const here = this.ui?.filter;
+		const authors = e.authors.filter((a) => !(here?.kind === "author" && authorKey(here.name) === authorKey(a)));
+		for (const a of authors.slice(0, 4)) {
+			m.addItem((i) => i.setTitle(e.authors.length > 1 ? `Книги: ${a}` : "Все книги автора").setIcon(this.plugin.icon(["user-round", "user"]))
+				.onClick(() => this.ui?.showAuthor(a)));
+		}
 		m.addSeparator();
 		const shelves: [Status, string][] = [[STATUS.reading, "Читаю"], [STATUS.new, "Не начал"], [STATUS.done, "Дочитал"]];
 		for (const [s, title] of shelves) {

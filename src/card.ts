@@ -1,4 +1,5 @@
 import type { App, FrontMatterCache, TFile } from "obsidian";
+import { bookmarkLine, bookmarksOf, withBookmark, withoutBookmarks, type Bookmark } from "./bookmarks";
 import { annotationOf, isOldBody, newBody, splitFrontmatter, withAnnotation, withCover } from "./card-body";
 import { hasName, sameName, tidy } from "./collections";
 import { inFolder, joinPath, outlineName, titleScore } from "./names";
@@ -150,6 +151,20 @@ export class Cards {
 			if (!sameBook && this.fingerprintOf(fm) === fingerprint) sameBook = f;
 		}
 		return sameBook;
+	}
+
+	/**
+	 * «Отпечаток» of the file the card links to: written when the card has none (made by hand) or the
+	 * file at the link is another one now. Bookmark links name the book by it.
+	 */
+	async keepFingerprint(card: TFile, fingerprint: string): Promise<void> {
+		if (!fingerprint || this.fingerprintOf(this.fm(card)) === fingerprint) return;
+		await this.app.fileManager.processFrontMatter(card, (f: Fm) => {
+			migrateCard(f);
+			f[P.fingerprint] = fingerprint;
+			reorder(f);
+		});
+		this.remember(fingerprint, card);
 	}
 
 	/** The card of a file with this fingerprint, wherever the file is. */
@@ -472,6 +487,30 @@ export class Cards {
 				f[P.finished] = today();
 			}
 			reorder(f);
+		});
+	}
+
+	// ── bookmarks: «## Закладки» in the card's text ──
+
+	async bookmarks(card: TFile): Promise<Bookmark[]> {
+		return bookmarksOf(splitFrontmatter(await this.app.vault.cachedRead(card))[1]);
+	}
+
+	/** A line at the end of «## Закладки»; the card gets the section when it has none. */
+	async addBookmark(card: TFile, fingerprint: string, b: Bookmark): Promise<void> {
+		const line = bookmarkLine(fingerprint, b);
+		await this.app.vault.process(card, (t) => {
+			const [head, body] = splitFrontmatter(t);
+			return head + withBookmark(body, line);
+		});
+	}
+
+	async removeBookmarks(card: TFile, places: readonly string[]): Promise<void> {
+		const set = new Set(places);
+		await this.app.vault.process(card, (t) => {
+			const [head, body] = splitFrontmatter(t);
+			const next = withoutBookmarks(body, set);
+			return next === body ? t : head + next;
 		});
 	}
 

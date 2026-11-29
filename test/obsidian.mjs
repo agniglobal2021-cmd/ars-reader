@@ -125,12 +125,14 @@ const loaded = await p.evaluate(async ({ BOOK, CARD }) => {
 		{ path: "06 Other/Archive/Files/Тест Тестов — Светлый град (обложка).jpg", data: new ArrayBuffer(8) },
 		{ path: "03 Resources/Литература/Конспекты/Тест Тестов — Светлый град (конспект).md", data: "## Глава 1\n- **мысль**\n", fm: { "Книга": "[[Тест Тестов — Светлый град]]" } },
 		{ path: "03 Resources/Литература/Книги/Иван Иванов — Не открытая.md", data: "", fm: { "Название": "Не открытая", "Автор": "Иван Иванов", "Статус": "не начал", "Отпечаток": "0123" } },
+		{ path: "03 Resources/Литература/Книги/Иван Иванов — Вторая.md", data: "", fm: { "Название": "Вторая", "Автор": ["Иван Иванов"], "Статус": "не начал", "Отпечаток": "0789" } },
 		{ path: "03 Resources/Литература/Книги/Пётр Петров — Третья.md", data: "", fm: { "Название": "Третья", "Автор": "Пётр Петров", "Статус": "дочитал", "Отпечаток": "0456", "Конспект": "[[Пётр Петров — Третья (конспект)]]" } },
 		{ path: "03 Resources/Литература/Конспекты/Пётр Петров — Третья (конспект).md", data: "", fm: { "Книга": "[[Пётр Петров — Третья]]" } },
 		{ path: "06 Other/Books/Пробный.pdf", data: new ArrayBuffer(8) },
 		{ path: "Разное/Чужой.pdf", data: new ArrayBuffer(8) },
 	]);
 	window.__book = BOOK;
+	window.__card = CARD;
 	const code = await (await fetch("/main.js")).text();
 	const module = { exports: {} };
 	const modules = { obsidian: window.__obsidian, "@codemirror/view": window.__codemirrorView };
@@ -338,6 +340,95 @@ fs = await screen();
 check("leaving the book brings the bars and the clock back", !fs.on && fs.clock.at(-1) === "show", JSON.stringify(fs));
 await p.evaluate(() => plugin.updateSettings({ fullscreen: false }));
 
+// ── Bookmarks: the button, the ribbon, «## Закладки» in the card, the list, a link to the place ──
+const reader = () => p.evaluate(() => {
+	const leaf = app.workspace.getLeavesOfType("ars-reader").find((l) => l.view.file?.path === window.__book);
+	const v = leaf?.view;
+	const b = v?.containerEl.querySelector(".ars-reader-bookmark");
+	return {
+		active: !!leaf && app.workspace.activeLeaf === leaf,
+		button: !!b,
+		rightmost: !!b && b === v.actionsEl.lastElementChild,
+		marked: !!b?.classList.contains("is-marked"),
+		label: b?.getAttribute("aria-label") ?? null,
+		ribbon: !!v?.contentEl.querySelector(".ars-reader-ribbon.is-shown"),
+		card: app.vault.getFileByPath(window.__card)?.data ?? "",
+	};
+});
+const lastModal = (fn) => p.evaluate((fn) => new Function("m", `return (${fn})(m)`)([...document.querySelectorAll(".modal-container .modal")].at(-1)), fn.toString());
+await p.evaluate(async () => {
+	const leaf = app.workspace.getLeavesOfType("ars-reader").find((l) => l.view.file?.path === window.__book);
+	app.workspace.setActiveLeaf(leaf);
+	await app.workspace.revealLeaf(leaf);
+});
+await p.waitForTimeout(400);
+// Past the cover, to a page of text
+await p.evaluate(() => app.workspace.activeLeaf.view.next());
+await p.waitForTimeout(700);
+await p.evaluate(() => app.workspace.activeLeaf.view.next());
+await p.waitForTimeout(700);
+let rd = await reader();
+check("the book has a «Закладка» button, rightmost, by ⋮", rd.button && rd.rightmost && !rd.marked && rd.label === "Закладка", JSON.stringify(rd));
+await p.evaluate(() => app.workspace.activeLeaf.view.containerEl.querySelector(".ars-reader-bookmark").click());
+await p.waitForTimeout(500);
+rd = await reader();
+check("a tap: the page has a bookmark — the button is pressed, a ribbon over the page", rd.marked && rd.ribbon && rd.label === "Убрать закладку", JSON.stringify(rd));
+const line = /^- \[(.+?)\]\((obsidian:\/\/ars-reader\?book=([0-9a-f]+)&at=([^)\s]+))\)(?: «(.+)»)?$/m.exec(rd.card);
+check("…and a line in the card under «## Закладки»: chapter and percent, a link to the place, the first words",
+	/^## Закладки$/m.test(rd.card) && !!line && /\d+%$/.test(line[1]) && !!line[5], rd.card);
+await p.screenshot({ path: join(out, "obsidian-bookmark.png") });
+await p.evaluate(() => app.workspace.activeLeaf.view.next());
+await p.waitForTimeout(900);
+rd = await reader();
+check("the next page has no bookmark", !rd.marked && !rd.ribbon, JSON.stringify(rd));
+await p.evaluate(() => app.workspace.activeLeaf.view.openToc("bookmarks"));
+await p.waitForTimeout(300);
+const list = await lastModal((m) => ({
+	tabs: [...m.querySelectorAll(".ars-reader-tab")].map((t) => t.textContent),
+	active: m.querySelector(".ars-reader-tab.is-active")?.dataset.tab,
+	rows: [...m.querySelectorAll(".ars-reader-bm-label")].map((r) => r.textContent),
+}));
+check("«Закладки» beside «Оглавление», with the bookmark", list.tabs.join("|") === "Оглавление|Закладки1" && list.active === "bookmarks" && list.rows.length === 1 && list.rows[0] === line?.[1], JSON.stringify(list));
+await p.screenshot({ path: join(out, "obsidian-bookmarks-list.png") });
+await lastModal((m) => m.querySelector(".ars-reader-bm-go").click());
+await p.waitForTimeout(900);
+rd = await reader();
+check("a tap on it goes back to its page", rd.marked && rd.ribbon, JSON.stringify(rd));
+// The link in the card, tapped in another pane: the open book comes forward at the place
+await p.evaluate(() => app.workspace.activeLeaf.view.next());
+await p.waitForTimeout(900);
+await p.evaluate(() => app.workspace.setActiveLeaf(app.workspace.getLeavesOfType("ars-library")[0]));
+const place = { action: "ars-reader", book: line?.[3] ?? "", at: decodeURIComponent(line?.[4] ?? "") };
+await p.evaluate((place) => window.__protocol["ars-reader"](place), place);
+await p.waitForTimeout(900);
+rd = await reader();
+check("the card's link: the open book comes forward, on the bookmark's page", rd.active && rd.marked, JSON.stringify(rd));
+// …and a book that is not open opens there
+await p.evaluate(async () => {
+	const leaf = app.workspace.getLeavesOfType("ars-reader").find((l) => l.view.file?.path === window.__book);
+	await leaf.setViewState({ type: "empty", state: {} });
+	app.workspace.setActiveLeaf(app.workspace.newLeaf());
+});
+await p.evaluate((place) => window.__protocol["ars-reader"](place), place);
+await p.waitForTimeout(2500);
+rd = await reader();
+check("…a book that is not open opens on the bookmark's page", rd.active && rd.marked, JSON.stringify(rd));
+// ✕ in the list: out of the card; with the last one the section goes
+await p.evaluate(() => app.workspace.activeLeaf.view.openToc("bookmarks"));
+await p.waitForTimeout(300);
+await lastModal((m) => m.querySelector(".ars-reader-bm-remove").click());
+await p.waitForTimeout(500);
+const emptied = await lastModal((m) => m.querySelector(".modal-content").textContent);
+await p.evaluate(() => document.querySelectorAll(".modal-container").forEach((m) => m.remove()));
+rd = await reader();
+check("✕ takes the bookmark out of the card, and «## Закладки» with it", !/Закладки/.test(rd.card) && !rd.marked && /Закладок пока нет/.test(emptied), JSON.stringify({ card: rd.card, emptied }));
+await p.evaluate(() => app.workspace.activeLeaf.view.containerEl.querySelector(".ars-reader-bookmark").click());
+await p.waitForTimeout(400);
+await p.evaluate(() => app.workspace.activeLeaf.view.containerEl.querySelector(".ars-reader-bookmark").click());
+await p.waitForTimeout(400);
+rd = await reader();
+check("the button on a page with a bookmark takes it off", !rd.marked && !rd.ribbon && !/Закладки/.test(rd.card), JSON.stringify(rd));
+
 // ── Collections and deleting, through the dashboard's own buttons and menus ──
 const NOT_OPENED = "03 Resources/Литература/Книги/Иван Иванов — Не открытая.md";
 const THIRD = "03 Resources/Литература/Книги/Пётр Петров — Третья.md";
@@ -451,6 +542,34 @@ page = await lib();
 check("the collection is gone from the cards, the books are not", JSON.stringify((await fmOf(CARD))?.["Коллекции"]) === JSON.stringify(["Проверка"])
 	&& JSON.stringify((await fmOf(NOT_OPENED))?.["Коллекции"]) === JSON.stringify(["Проверка"]) && page.filter === JSON.stringify({ kind: "all" }), JSON.stringify(page));
 
+// ── Authors: a folder for an author with several books, «Все книги автора» from a book ──
+const chipTap = (label) => p.evaluate((label) => {
+	const v = app.workspace.getLeavesOfType("ars-library")[0].view;
+	[...v.contentEl.querySelectorAll(".ars-lib-chip")].find((c) => c.firstElementChild?.textContent === label)?.click();
+}, label);
+await chipTap("Авторы");
+await p.waitForTimeout(150);
+const authorTiles = await p.evaluate(() => [...app.workspace.getLeavesOfType("ars-library")[0].view.contentEl.querySelectorAll(".ars-lib-authors .ars-lib-book")]
+	.map((t) => `${t.classList.contains("ars-lib-folder") ? "папка " : ""}${t.querySelector(".ars-lib-book-title")?.textContent}`));
+check("«Авторы»: by surname, an author with two books is a folder", authorTiles.join("|") === "папка Иван Иванов|Пётр Петров|Тест Тестов", authorTiles.join("|"));
+await p.screenshot({ path: join(out, "obsidian-authors.png") });
+await p.evaluate(() => app.workspace.getLeavesOfType("ars-library")[0].view.contentEl.querySelector('.ars-lib-folder[data-author="Иван Иванов"]').click());
+await p.waitForTimeout(150);
+page = await lib();
+check("the folder opens the author's books", page.title === "Иван Иванов" && page.books.join("|") === "Вторая|Не открытая", JSON.stringify(page));
+items = await bookMenu("Вторая");
+check("on the author's page a book's menu does not offer the same author again", !!items && !items.includes("Все книги автора"), JSON.stringify(items));
+await chipTap("Все");
+await p.waitForTimeout(150);
+items = await bookMenu("Третья");
+check("a book's menu: «Все книги автора»", items?.includes("Все книги автора"), JSON.stringify(items));
+await tapItem("Все книги автора");
+await p.waitForTimeout(150);
+page = await lib();
+check("…opens the author's page", page.title === "Пётр Петров" && page.books.join("|") === "Третья", JSON.stringify(page));
+await chipTap("Все");
+await p.waitForTimeout(150);
+
 // Deleting a book: the outline only when asked
 items = await bookMenu("Третья");
 await tapItem("Удалить книгу…");
@@ -493,7 +612,7 @@ check("card, book and cover deleted; the outline kept", [CARD, BOOK, "06 Other/A
 const notices2 = await p.evaluate(() => window.__notices);
 check("a notice says the book is deleted", notices2.some((n) => /Светлый град» удалена/.test(n)), notices2.slice(-3).join(" | "));
 page = await lib();
-check("the dashboard has the one book left, on its shelf and in its collection", JSON.stringify([...new Set(page.all)]) === JSON.stringify(["Не открытая"]), JSON.stringify(page.all));
+check("the dashboard has the books left, on their shelf and in their collection", JSON.stringify([...new Set(page.all)].sort()) === JSON.stringify(["Вторая", "Не открытая"]), JSON.stringify(page.all));
 
 // Off and on again: nothing is registered twice, the library comes back
 const reload = await p.evaluate(async () => {

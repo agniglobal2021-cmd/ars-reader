@@ -36,6 +36,8 @@ Only the modules the reader uses are copied. Changes against upstream:
   edition). The cover is taken only from a picture inside the book (`data:`), never fetched from
   an address the book names.
 
+Types: `view.d.ts`, `tags.d.ts` and `epubcfi.d.ts` are ours, for the parts the reader uses.
+
 Scripts in books are blocked outside this folder, in `src/sanitize.ts`: every section passes
 through it before it is shown, whatever the format.
 

@@ -104,6 +104,15 @@ export class ReaderCore {
 		return this.view.lastLocation;
 	}
 
+	/** The text on the page on screen; none on a page that is a picture (PDF, comics). */
+	pageText(): string {
+		try {
+			return this.view.lastLocation?.range?.toString() ?? "";
+		} catch {
+			return "";
+		}
+	}
+
 	next(): Promise<void> {
 		return this.view.next();
 	}

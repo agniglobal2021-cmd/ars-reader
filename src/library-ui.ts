@@ -1,6 +1,7 @@
 // The dashboard's page: plain DOM from a model, no Obsidian calls (icons and actions come in from
 // the view). The browser tests draw it with Obsidian's styles and the Ars Memoria theme.
 
+import { authorMatches, findAuthor, type UiAuthor } from "./authors";
 import type { ReadingStats } from "./stats";
 import { minutesText, plural } from "./stats";
 
@@ -10,7 +11,10 @@ export interface UiBook {
 	/** The card's path. */
 	id: string;
 	title: string;
+	/** The authors joined, for the cover and the line under the title. */
 	author: string;
+	/** «Автор» of the card, one name per author. */
+	authors: string[];
 	/** Address of the cover picture, or null for a drawn one. */
 	cover: string | null;
 	progress: number;
@@ -22,7 +26,14 @@ export interface UiBook {
 	hasFile: boolean;
 }
 
-export type Filter = { kind: "all" } | { kind: "shelf"; shelf: Shelf } | { kind: "collection"; name: string };
+export type Filter =
+	| { kind: "all" }
+	| { kind: "shelf"; shelf: Shelf }
+	| { kind: "collection"; name: string }
+	/** Every author, those with several books as folders. */
+	| { kind: "authors" }
+	/** One author's folder: their books. */
+	| { kind: "author"; name: string };
 
 export interface UiModel {
 	/** Reading, the last read first. */
@@ -32,6 +43,8 @@ export interface UiModel {
 	/** Finished, the last finished first. */
 	done: UiBook[];
 	collections: { name: string; books: UiBook[] }[];
+	/** By surname. */
+	authors: UiAuthor[];
 	stats: ReadingStats | null;
 }
 
@@ -76,10 +89,19 @@ export function pick(model: UiModel, query: string, filter: Filter): UiBook[] {
 	let books: UiBook[];
 	if (filter.kind === "shelf") books = filter.shelf === "читаю" ? model.reading : filter.shelf === "дочитал" ? model.done : model.fresh;
 	else if (filter.kind === "collection") books = model.collections.find((c) => c.name === filter.name)?.books ?? [];
+	else if (filter.kind === "author") books = findAuthor(model.authors, filter.name)?.books ?? [];
 	else books = [...model.reading, ...model.fresh, ...model.done];
 	const words = q.split(" ").filter(Boolean);
 	return words.length ? books.filter((b) => words.every((w) => b.search.includes(w))) : books;
 }
+
+/** The authors a search leaves: by name or by a book of theirs. */
+export function pickAuthors(model: UiModel, query: string): UiAuthor[] {
+	const words = norm(query).split(" ").filter(Boolean);
+	return words.length ? model.authors.filter((a) => authorMatches(a, words)) : model.authors;
+}
+
+const booksCount = (n: number) => `${n} ${plural(n, "книга", "книги", "книг")}`;
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] => {
 	const e = document.createElement(tag);
@@ -181,15 +203,19 @@ export function progressEl(percent: number, big = false): HTMLElement {
 	return bar;
 }
 
-function bookEl(b: UiBook, actions: UiActions): HTMLElement {
+/** A book on a shelf. `lead`: the author's name goes first (the authors' page), the title under it. */
+function bookEl(b: UiBook, actions: UiActions, lead?: string): HTMLElement {
 	const card = el("button", `ars-lib-book is-${b.status === "читаю" ? "reading" : b.status === "дочитал" ? "done" : "new"}`);
 	card.type = "button";
 	card.setAttribute("aria-label", `${b.title}${b.author ? `, ${b.author}` : ""}`);
 	card.dataset.id = b.id;
 	card.append(coverEl(b));
 	const meta = el("div", "ars-lib-book-meta");
-	meta.append(el("div", "ars-lib-book-title", b.title));
-	if (b.author) meta.append(el("div", "ars-lib-book-author", b.author));
+	if (lead) meta.append(el("div", "ars-lib-book-title", lead), el("div", "ars-lib-book-author", b.title));
+	else {
+		meta.append(el("div", "ars-lib-book-title", b.title));
+		if (b.author) meta.append(el("div", "ars-lib-book-author", b.author));
+	}
 	if (b.status === "читаю") {
 		const line = el("div", "ars-lib-book-state");
 		line.append(progressEl(b.progress), el("span", "ars-lib-book-percent", `${Math.round(b.progress)}%`));
@@ -200,6 +226,29 @@ function bookEl(b: UiBook, actions: UiActions): HTMLElement {
 	card.append(meta);
 	pressable(card, () => actions.open(b), (at) => actions.menu(b, at));
 	return card;
+}
+
+/** An author with several books: a folder, their covers stacked, the ones with a picture on top. */
+function folderEl(a: UiAuthor, open: () => void): HTMLElement {
+	const tile = el("button", "ars-lib-book ars-lib-folder");
+	tile.type = "button";
+	const count = booksCount(a.books.length);
+	tile.setAttribute("aria-label", `${a.name}: ${count}`);
+	tile.dataset.author = a.name;
+	const stack = el("div", "ars-lib-stack");
+	const top = [...a.books].sort((x, y) => Number(!!y.cover) - Number(!!x.cover)).slice(0, 3);
+	// Back to front: the first book lies on top
+	for (let i = top.length - 1; i >= 0; i--) {
+		const c = coverEl(top[i]);
+		c.classList.add(`is-layer-${i}`);
+		stack.append(c);
+	}
+	tile.append(stack);
+	const meta = el("div", "ars-lib-book-meta");
+	meta.append(el("div", "ars-lib-book-title", a.name), el("div", "ars-lib-book-author", count));
+	tile.append(meta);
+	tile.addEventListener("click", open);
+	return tile;
 }
 
 function sectionHead(title: string, count: number, onAll?: () => void, extra?: HTMLElement): HTMLElement {
@@ -319,9 +368,11 @@ const sameFilter = (a: Filter, b: Filter) => JSON.stringify(a) === JSON.stringif
 export class LibraryUi {
 	query = "";
 	filter: Filter = { kind: "all" };
-	private model: UiModel = { reading: [], fresh: [], done: [], collections: [], stats: null };
+	private model: UiModel = { reading: [], fresh: [], done: [], collections: [], authors: [], stats: null };
 	/** A collection just made or renamed: its page stays while the cards are being written. */
 	private awaited: { name: string; until: number } | null = null;
+	/** Where the list of authors was scrolled when a folder opened: back from it, the same place. */
+	private authorsScroll = 0;
 	private readonly chipsEl: HTMLElement;
 	private readonly bodyEl: HTMLElement;
 	readonly scrollEl: HTMLElement;
@@ -368,11 +419,35 @@ export class LibraryUi {
 		this.model = model;
 		const has = (name: string) => model.collections.some((c) => c.name === name);
 		if (this.awaited && (has(this.awaited.name) || Date.now() > this.awaited.until)) this.awaited = null;
-		// A collection that is gone is no longer a filter
+		// A collection that is gone is no longer a filter; an author with no books left, neither
 		const f = this.filter;
 		if (f.kind === "collection" && !has(f.name) && this.awaited?.name !== f.name) this.filter = { kind: "all" };
+		if (f.kind === "author" && !findAuthor(model.authors, f.name)) this.filter = { kind: "authors" };
 		this.drawChips();
 		this.drawBody();
+	}
+
+	/** One author's books: a folder of the authors' page, or «Все книги автора» from a book's menu. */
+	showAuthor(name: string): void {
+		// Back from this folder: where the list was, or its top when it was not on screen
+		this.authorsScroll = this.filter.kind === "authors" ? this.scrollEl.scrollTop : 0;
+		this.filter = { kind: "author", name };
+		this.drawChips();
+		this.drawBody();
+		this.revealChip();
+		this.scrollEl.scrollTop = 0;
+		this.actions.changed?.();
+	}
+
+	/** The pressed chip in sight: the row scrolls sideways, the page does not move. */
+	private revealChip(): void {
+		const c = this.chipsEl.querySelector<HTMLElement>(".ars-lib-chip.is-active");
+		if (!c) return;
+		const row = this.chipsEl.getBoundingClientRect();
+		const r = c.getBoundingClientRect();
+		const pad = 16;
+		if (r.left < row.left + pad) this.chipsEl.scrollLeft -= row.left + pad - r.left;
+		else if (r.right > row.right - pad) this.chipsEl.scrollLeft += r.right - (row.right - pad);
 	}
 
 	/** After a collection was made or renamed: its page, while the cards are still being written. */
@@ -381,15 +456,18 @@ export class LibraryUi {
 		this.filter = { kind: "collection", name };
 		this.drawChips();
 		this.drawBody();
+		this.revealChip();
 		this.scrollEl.scrollTop = 0;
 		this.actions.changed?.();
 	}
 
 	setFilter(f: Filter): void {
-		this.filter = sameFilter(this.filter, f) ? { kind: "all" } : f;
+		const from = this.filter;
+		this.filter = sameFilter(from, f) ? { kind: "all" } : f;
 		this.drawChips();
 		this.drawBody();
-		this.scrollEl.scrollTop = 0;
+		this.revealChip();
+		this.scrollEl.scrollTop = this.filter.kind === "authors" && from.kind === "author" ? this.authorsScroll : 0;
 		this.actions.changed?.();
 	}
 
@@ -399,6 +477,10 @@ export class LibraryUi {
 		const all = m.reading.length + m.fresh.length + m.done.length;
 		this.chipsEl.replaceChildren(
 			chip("Все", f.kind === "all", () => this.setFilter({ kind: "all" }), all),
+			// The whole library a second way, first in the row: on an iPhone the end of the row is off screen.
+			// From an author's folder the chip leads back to all the authors.
+			chip("Авторы", f.kind === "authors" || f.kind === "author", () => this.setFilter({ kind: "authors" }),
+				m.authors.filter((a) => !a.none).length),
 			...(["читаю", "не начал", "дочитал"] as Shelf[]).map((s) => {
 				const n = s === "читаю" ? m.reading.length : s === "дочитал" ? m.done.length : m.fresh.length;
 				return chip(SHELF_TITLE[s], f.kind === "shelf" && f.shelf === s, () => this.setFilter({ kind: "shelf", shelf: s }), n);
@@ -461,6 +543,28 @@ export class LibraryUi {
 		return bar;
 	}
 
+	/** Every author by surname: one with several books is a folder, one with a single book is that book. */
+	private authorsEl(): HTMLElement {
+		const list = pickAuthors(this.model, this.query);
+		const section = el("section", "ars-lib-section ars-lib-results ars-lib-authors");
+		section.append(sectionHead("Авторы", list.filter((a) => !a.none).length));
+		if (!list.length) section.append(el("div", "ars-lib-muted ars-lib-nothing", "Ничего не нашлось."));
+		const grid = el("div", "ars-lib-grid");
+		for (const a of list) {
+			grid.append(a.books.length > 1 ? folderEl(a, () => this.showAuthor(a.name)) : bookEl(a.books[0], this.actions, a.name));
+		}
+		section.append(grid);
+		return section;
+	}
+
+	/** «← Все авторы» on an author's page. */
+	private backToAuthors(): HTMLElement {
+		const b = el("button", "ars-lib-link ars-lib-back", "← Все авторы");
+		b.type = "button";
+		b.addEventListener("click", () => this.setFilter({ kind: "authors" }));
+		return b;
+	}
+
 	/** Horizontal scroll of each shelf, kept across redraws. */
 	private rowScroll(): Map<string, number> {
 		const out = new Map<string, number>();
@@ -489,14 +593,20 @@ export class LibraryUi {
 			body.append(empty);
 			return;
 		}
-		const searching = norm(this.query) !== "" || this.filter.kind !== "all";
+		const f = this.filter;
+		if (f.kind === "authors") {
+			body.append(this.authorsEl());
+			return;
+		}
+		const searching = norm(this.query) !== "" || f.kind !== "all";
 		if (searching) {
-			const books = pick(m, this.query, this.filter);
-			const title = this.filter.kind === "shelf" ? SHELF_TITLE[this.filter.shelf]
-				: this.filter.kind === "collection" ? this.filter.name : "Найдено";
+			const books = pick(m, this.query, f);
+			const title = f.kind === "shelf" ? SHELF_TITLE[f.shelf]
+				: f.kind === "collection" ? f.name
+				: f.kind === "author" ? findAuthor(m.authors, f.name)?.name ?? f.name : "Найдено";
 			const section = el("section", "ars-lib-section ars-lib-results");
-			section.append(sectionHead(title, books.length));
-			const coll = this.filter.kind === "collection" ? this.filter.name : null;
+			section.append(sectionHead(title, books.length, undefined, f.kind === "author" ? this.backToAuthors() : undefined));
+			const coll = f.kind === "collection" ? f.name : null;
 			const tools = coll ? this.collectionTools(coll) : null;
 			if (tools) section.append(tools);
 			if (!books.length) {

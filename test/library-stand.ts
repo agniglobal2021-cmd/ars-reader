@@ -1,4 +1,5 @@
 // The dashboard's page with made-up books, for the browser: checks and screenshots.
+import { groupAuthors } from "../src/authors";
 import { LibraryUi, type Shelf, type UiBook, type UiModel } from "../src/library-ui";
 import { readingStats } from "../src/stats";
 
@@ -51,6 +52,8 @@ function fakeCover(title: string, author: string, hue: number): string {
 interface Spec {
 	title: string;
 	author: string;
+	/** When the book has several: «Автор» as the card lists them. */
+	authors?: string[];
 	status: Shelf;
 	progress?: number;
 	chapter?: string;
@@ -72,6 +75,7 @@ const SPECS: Spec[] = [
 	{ title: "Исповедь", author: "Блаженный Августин", status: "дочитал", progress: 100, cover: true, hue: 280, collections: ["Отцы церкви"] },
 	{ title: "Отечник", author: "Игнатий Брянчанинов", status: "дочитал", progress: 100, collections: ["Отцы церкви"] },
 	{ title: "Записки из подполья", author: "Фёдор Достоевский", status: "дочитал", progress: 100, cover: true, hue: 200, collections: ["Русская классика"] },
+	{ title: "Двенадцать стульев", author: "Илья Ильф, Евгений Петров", authors: ["Илья Ильф", "Евгений Петров"], status: "не начал", cover: true, hue: 90 },
 ];
 
 function model(specs = SPECS): UiModel {
@@ -79,6 +83,7 @@ function model(specs = SPECS): UiModel {
 		id: `Книги/${s.author} — ${s.title}.md`,
 		title: s.title,
 		author: s.author,
+		authors: s.authors ?? [s.author],
 		cover: s.cover ? fakeCover(s.title, s.author, s.hue ?? i * 37) : null,
 		progress: s.progress ?? 0,
 		chapter: s.chapter ?? "",
@@ -101,6 +106,7 @@ function model(specs = SPECS): UiModel {
 		fresh: books.filter((b) => b.status === "не начал"),
 		done: books.filter((b) => b.status === "дочитал"),
 		collections: [...names].sort((a, b) => b[1].length - a[1].length).map(([name, list]) => ({ name, books: list })),
+		authors: groupAuthors(books),
 		stats,
 	};
 }
@@ -119,7 +125,7 @@ function mount(kind: "full" | "empty" = "full"): void {
 		collection: (name, what) => calls.push(`collection:${name}:${what}`),
 		collectionMenu: (name) => calls.push(`collectionMenu:${name}`),
 	}, icon);
-	ui.update(kind === "empty" ? { reading: [], fresh: [], done: [], collections: [], stats: null } : model());
+	ui.update(kind === "empty" ? { reading: [], fresh: [], done: [], collections: [], authors: [], stats: null } : model());
 }
 
 const q = (sel: string) => [...document.querySelectorAll<HTMLElement>(sel)];
@@ -151,6 +157,13 @@ const S = {
 	tool: (what: string) => q(`.ars-lib-collection-tools [data-action="${what}"]`)[0]?.click(),
 	more: (i: number) => q(".ars-lib-more")[i]?.click(),
 	addChip: () => q(".ars-lib-chip.is-add")[0]?.click(),
+	/** The authors' page: each tile's name, «папка» before an author with several books. */
+	authorTiles: () => q(".ars-lib-authors .ars-lib-book").map((t) => `${t.classList.contains("ars-lib-folder") ? "папка " : ""}${t.querySelector(".ars-lib-book-title")?.textContent ?? ""}`),
+	folder: (name: string) => q(".ars-lib-folder").find((f) => f.dataset.author === name)?.click(),
+	back: () => q(".ars-lib-back")[0]?.click(),
+	showAuthor: (name: string) => ui?.showAuthor(name),
+	scrollTop: () => document.querySelector<HTMLElement>(".ars-lib-scroll")!.scrollTop,
+	scrollTo: (y: number) => void (document.querySelector<HTMLElement>(".ars-lib-scroll")!.scrollTop = y),
 	showCollection: (name: string) => ui?.showCollection(name),
 	filter: () => JSON.stringify(ui?.filter),
 	remodel: () => ui?.update(model()),

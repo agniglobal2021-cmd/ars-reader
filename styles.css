@@ -16,6 +16,8 @@ body {
 	--ars-reader-status-size: var(--font-ui-smaller, 12px);
 	--ars-reader-touch: 44px;
 	--ars-reader-accent: var(--interactive-accent);
+	/* Лента закладки: на светлой, сепии и ночной странице одна */
+	--ars-reader-ribbon: #a8322a;
 }
 
 /* --ars-reader-page-bg/fg are set from the current theme by the view */
@@ -228,6 +230,128 @@ body.is-phone.ars-reader-immersive .mod-root .workspace-leaf-content.ars-reader-
 
 .ars-reader-toc-mark.is-missing {
 	color: var(--text-accent);
+}
+
+/* Закладка: кнопка залита, когда у страницы она есть, и лента над углом страницы */
+.view-action.ars-reader-bookmark.is-marked {
+	color: var(--ars-reader-ribbon);
+}
+
+.view-action.ars-reader-bookmark.is-marked svg {
+	fill: currentColor;
+}
+
+.ars-reader-ribbon {
+	position: absolute;
+	top: 0;
+	right: 22px;
+	z-index: 4;
+	width: 14px;
+	height: 24px;
+	background: var(--ars-reader-ribbon);
+	clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%);
+	pointer-events: none;
+	opacity: 0;
+	transform: translateY(-6px);
+	transition: opacity 120ms ease-out, transform 120ms ease-out;
+}
+
+.ars-reader-ribbon.is-shown {
+	opacity: 1;
+	transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.ars-reader-ribbon {
+		transition: none;
+	}
+}
+
+/* Оглавление и закладки: вкладки в шапке окна */
+.ars-reader-segmented.ars-reader-tabs {
+	justify-content: flex-start;
+	flex-wrap: nowrap;
+}
+
+.ars-reader-tabs .ars-reader-tab {
+	display: inline-flex;
+	align-items: baseline;
+	gap: 6px;
+	font-size: var(--font-ui-medium);
+}
+
+.ars-reader-tab-count {
+	font-size: 0.8em;
+	opacity: 0.75;
+	font-variant-numeric: tabular-nums;
+}
+
+.ars-reader-bookmarks {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+.ars-reader-bm {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	border-radius: var(--radius-s);
+}
+
+.ars-reader-bm.is-current {
+	background: var(--background-modifier-hover);
+}
+
+.ars-reader-bm-go {
+	flex: 1 1 auto;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 2px;
+	height: auto;
+	min-height: var(--ars-reader-touch);
+	padding: 8px 12px;
+	border: none;
+	background: none;
+	box-shadow: none;
+	color: var(--text-normal);
+	text-align: start;
+	white-space: normal;
+}
+
+.ars-reader-bm-go:hover {
+	background: var(--background-modifier-hover);
+}
+
+.ars-reader-bm-label {
+	font-size: var(--font-ui-medium);
+	font-weight: 600;
+	line-height: 1.3;
+}
+
+.ars-reader-bm.is-current .ars-reader-bm-label {
+	color: var(--text-accent);
+}
+
+.ars-reader-bm-excerpt {
+	font-size: var(--font-ui-small);
+	line-height: 1.35;
+	color: var(--text-muted);
+	overflow-wrap: anywhere;
+}
+
+.ars-reader-bm-remove.clickable-icon {
+	flex: 0 0 auto;
+	width: var(--ars-reader-touch);
+	height: var(--ars-reader-touch);
+	justify-content: center;
+}
+
+.ars-reader-bm-where {
+	margin-top: 14px;
+	font-size: var(--font-ui-smaller);
 }
 
 /* Вид */
@@ -1569,6 +1693,36 @@ body.ars-no-grain .workspace-leaf-content[data-type="ars-library"] .view-content
 .ars-lib-book-state.is-done {
 	color: var(--ars-lib-accent);
 	letter-spacing: 0.04em;
+}
+
+/* Автор с несколькими книгами — папка: обложки стопкой, сверху первая */
+.ars-lib-stack {
+	position: relative;
+	width: 100%;
+	aspect-ratio: 2 / 3;
+}
+
+.ars-lib-stack > .ars-lib-cover {
+	position: absolute;
+	left: 0;
+	bottom: 0;
+	width: 84%;
+}
+
+.ars-lib-stack > .ars-lib-cover.is-layer-1 {
+	left: 8%;
+	bottom: 5.5%;
+	filter: brightness(0.86);
+}
+
+.ars-lib-stack > .ars-lib-cover.is-layer-2 {
+	left: 16%;
+	bottom: 11%;
+	filter: brightness(0.72);
+}
+
+.ars-lib button.ars-lib-link.ars-lib-back {
+	white-space: nowrap;
 }
 
 /* Пустая библиотека */

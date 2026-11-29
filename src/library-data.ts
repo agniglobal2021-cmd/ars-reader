@@ -2,6 +2,7 @@
 // are the truth: the dashboard only arranges them.
 
 import type { App, TFile } from "obsidian";
+import { authorNames, groupAuthors } from "./authors";
 import type { Cards } from "./card";
 import { sameName, tidy } from "./collections";
 import type { Logged } from "./journal";
@@ -51,7 +52,7 @@ export function collectBooks(app: App, cards: Cards, logged: Logged[], coverUrl:
 		if (!cards.isCard(card)) continue;
 		const fm = app.metadataCache.getFileCache(card)?.frontmatter;
 		const title = cards.title(card);
-		const authors = list(get(fm, "author"));
+		const authors = authorNames(list(get(fm, "author")));
 		const author = authors.join(", ");
 		const coverFile = cards.cover(card);
 		const book = cards.linkedBook(card);
@@ -63,6 +64,7 @@ export function collectBooks(app: App, cards: Cards, logged: Logged[], coverUrl:
 			coverFile,
 			title,
 			author,
+			authors,
 			cover: coverFile ? coverUrl(coverFile) : null,
 			progress: progressOf(fm),
 			chapter: text(get(fm, "chapter")),
@@ -99,5 +101,5 @@ export function arrange(entries: Entry[], stats: ReadingStats | null): UiModel {
 	const collections = [...names]
 		.sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0], "ru"))
 		.map(([name, books]) => ({ name, books }));
-	return { reading, fresh, done, collections, stats };
+	return { reading, fresh, done, collections, authors: groupAuthors([...reading, ...fresh, ...done]), stats };
 }

@@ -119,6 +119,9 @@ const shot = (p, name) => p.screenshot({ path: join(out, `${name}.png`) });
 		`${JSON.stringify(mark)} vs ${JSON.stringify(s.last)}`);
 	s = await H(p, "goTo", "Часть Б");
 	check("epub: jump to a part inside a chapter", s.last?.label === "Часть Б", JSON.stringify(s.last));
+	const trip = await H(p, "bookmarkTrip");
+	check("bookmark: the page's own text, on its page and not on the next", !!trip?.text && trip.here && !trip.onNext, JSON.stringify(trip));
+	check("bookmark: after bigger letters, going to it finds its page", trip?.found === true, JSON.stringify(trip));
 
 	// Chapters for the outline: top level only, subchapters belong to their chapter
 	let c = await H(p, "chapters");
@@ -238,6 +241,9 @@ const shot = (p, name) => p.screenshot({ path: join(out, `${name}.png`) });
 	s = await H(p, "open", CBZ, "Комикс.cbz");
 	check("cbz: fixed layout", s.fixed === true);
 	check("cbz: three pages", s.sections === 3, String(s.sections));
+	// From the first page: the comic has three, and the last spread has no next
+	const comicTrip = await H(p, "bookmarkTrip");
+	check("bookmark: a comic's page is the place: no text, on it, not on the next, found again", comicTrip?.text === "" && comicTrip.here && !comicTrip.onNext && comicTrip.found, JSON.stringify(comicTrip));
 	s = await H(p, "step", "next", 1);
 	await shot(p, "7-cbz");
 	await p.context().close();
@@ -392,6 +398,8 @@ async function pinch(p, at, from, to, { steps = 12, every = 16 } = {}) {
 	check("pdf: a spread of two pages in landscape", info.length === 2, JSON.stringify(info));
 	s = await H(p, "open", PDF, "Пробный.pdf", {}, "epubcfi(/6/10)");
 	check("pdf: reopens at the saved page", s.last?.section === 4, JSON.stringify(s.last));
+	const pdfTrip = await H(p, "bookmarkTrip");
+	check("bookmark: a PDF page is the place: on it, not on the next, found again", !!pdfTrip && pdfTrip.here && !pdfTrip.onNext && pdfTrip.found, JSON.stringify(pdfTrip));
 	await H(p, "update", {}, "night");
 	await H(p, "settle", 400);
 	const tint = await H(p, "tint");

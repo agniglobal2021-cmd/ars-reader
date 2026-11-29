@@ -1,8 +1,10 @@
-import { FileView, Notice, Platform, type Menu, type TFile, type WorkspaceLeaf } from "obsidian";
+import { FileView, Notice, Platform, type Menu, type TFile, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import { isCFI } from "../vendor/foliate-js/epubcfi.js";
 import type { Progress, TOCItem } from "../vendor/foliate-js/view.js";
 import { AppearanceModal } from "./appearance";
 import { readLook, resolveTheme } from "./book-css";
 import { bookData, formatOf, type BookData } from "./book-meta";
+import { bookmarkLabel, excerptOf, onPage, pageBounds, sortBookmarks, type Bookmark } from "./bookmarks";
 import { STATUS, type FileFacts, type Position } from "./card";
 import { bookChapters, chapterIndex, chapterOf, type Chapter } from "./chapters";
 import { openBookCollections } from "./collections-ui";
@@ -16,7 +18,7 @@ import { cardName } from "./names";
 import { ReaderCore } from "./reader-core";
 import { SAVE_EVERY_MS } from "./settings";
 import { ThoughtModal } from "./thought-modal";
-import { TocModal, type ChapterMark } from "./toc-modal";
+import { TocModal, type ChapterMark, type TocTab } from "./toc-modal";
 import { whenIndexed } from "./vault";
 
 export const VIEW_TYPE = "ars-reader";
@@ -57,6 +59,15 @@ export class ReaderView extends FileView {
 	private hintEl: HTMLElement | null = null;
 	private hintTimer = 0;
 	private first: FirstOpen | null = null;
+	/** The file's fingerprint: bookmark links name the book by it. */
+	private fingerprint = "";
+	/** The card's «## Закладки», as last read. */
+	private bookmarks: Bookmark[] = [];
+	private bookmarkTicket = 0;
+	/** A place to open at instead of the card's (a bookmark link), until the book is on screen. */
+	private pendingAt: string | null = null;
+	private bookmarkEl: HTMLElement | null = null;
+	private ribbonEl: HTMLElement | null = null;
 	private stageEl!: HTMLElement;
 	private footerEl!: HTMLElement;
 	private statusEl!: HTMLElement;
@@ -89,6 +100,9 @@ export class ReaderView extends FileView {
 
 	async onOpen(): Promise<void> {
 		await super.onOpen();
+		// Each button goes to the left of the ones before it: the bookmark stands rightmost, by ⋮
+		this.bookmarkEl = this.addAction(this.plugin.icon(["bookmark"]), "Закладка", () => void this.toggleBookmark());
+		this.bookmarkEl.addClass("ars-reader-bookmark");
 		this.addAction("list", "Оглавление", () => void this.openToc());
 		this.addAction(this.plugin.icon(["notebook-pen", "file-pen-line", "file-edit", "pencil"]), "Конспект", () => void this.openOutline());
 		this.addAction("plus", "Мысль в конспект", () => this.openThought());
@@ -101,6 +115,25 @@ export class ReaderView extends FileView {
 		});
 		this.registerEvent(this.app.workspace.on("css-change", () => this.applySettings()));
 		this.registerDomEvent(window, "resize", () => this.fitChrome());
+		// Bookmarks written on the other device, or changed by hand in the card
+		this.registerEvent(this.app.metadataCache.on("changed", (file) => {
+			if (file.path === this.card?.path) void this.loadBookmarks();
+		}));
+	}
+
+	/** `at`: a place in the book to open at (a bookmark's link), instead of where you stopped. */
+	async setState(state: unknown, result: ViewStateResult): Promise<void> {
+		const s = state as { file?: unknown; at?: unknown } | null;
+		const at = typeof s?.at === "string" && isCFI.test(s.at) ? s.at : null;
+		if (at && s?.file === this.file?.path && this.core) void this.core.goTo(at);
+		else if (at) this.pendingAt = at;
+		await super.setState(state, result);
+	}
+
+	/** The open book goes to a place (a bookmark's link); a book still opening goes there once it is on screen. */
+	goToPlace(at: string): void {
+		if (this.core) void this.core.goTo(at);
+		else this.pendingAt = at;
 	}
 
 	onResize(): void {
@@ -130,6 +163,7 @@ export class ReaderView extends FileView {
 
 	onPaneMenu(menu: Menu, source: string): void {
 		menu.addItem((i) => i.setTitle("Вид").setIcon("type").onClick(() => this.openAppearance()));
+		menu.addItem((i) => i.setTitle("Закладки").setIcon(this.plugin.icon(["bookmark"])).onClick(() => void this.openToc("bookmarks")));
 		menu.addItem((i) => i.setTitle("Данные книги").setIcon(this.plugin.icon(["square-pen", "pencil-line", "pencil"])).onClick(() => void this.openData()));
 		menu.addItem((i) => i.setTitle("Карточка книги").setIcon("file-text").onClick(() => void this.openCard()));
 		const card = this.card;
@@ -147,18 +181,22 @@ export class ReaderView extends FileView {
 	async onLoadFile(file: TFile): Promise<void> {
 		await super.onLoadFile(file);
 		const ticket = ++this.loading;
+		// Opened from a bookmark's link: there, not where you stopped
+		const at = this.pendingAt;
+		this.pendingAt = null;
 		this.build();
 		this.showMessage("Открываю книгу…");
 		try {
 			const bytes = new Uint8Array(await this.app.vault.readBinary(file));
 			if (ticket !== this.loading) return;
 			const fingerprint = partialMd5(bytes);
+			this.fingerprint = fingerprint;
 			const cards = this.plugin.cards;
 			// Right after Obsidian starts the note index may still be loading: a card is not seen yet
 			await whenIndexed(this.app);
 			if (ticket !== this.loading) return;
 			let card = cards.find(file, fingerprint);
-			const location = card ? cards.location(card) : null;
+			const location = at ?? (card ? cards.location(card) : null);
 			const format = formatOf(file.name);
 			const book = new File([bytes], file.name, { type: MIME[format] ?? "" });
 			const core = await ReaderCore.open(this.stageEl, {
@@ -177,18 +215,24 @@ export class ReaderView extends FileView {
 			}
 			this.core = core;
 			this.stageEl.querySelector(".ars-reader-message")?.remove();
+			// A bookmark's link that came while the book was opening
+			if (this.pendingAt) {
+				void core.goTo(this.pendingAt);
+				this.pendingAt = null;
+			}
 			const data = bookData(core.book.metadata, file.basename);
 			this.chapters = bookChapters(core, data.title);
 			this.chapterMap = chapterIndex(this.chapters);
 			this.chapter = chapterOf(this.chapterMap, core.progress?.tocItem);
 			this.title = data.title;
-			this.saved = location ?? "";
+			// Gone to a bookmark: that is where you read now, the card hears of it
+			this.saved = at ? "" : location ?? "";
 			// The book took a moment to open; the index may know the card by now. Never make it twice.
 			card ??= cards.find(file, fingerprint);
 			if (card) {
 				// The book is open by now: a card that cannot be written must not take the book away
 				try {
-					await this.keepCard(card, file, data);
+					await this.keepCard(card, file, data, fingerprint);
 				} catch (e) {
 					console.error("[ars-reader] card", e);
 					new Notice(`Читальня: карточка книги не записалась, место не запомнится. ${e instanceof Error ? e.message : ""}`, 10000);
@@ -225,6 +269,7 @@ export class ReaderView extends FileView {
 		this.title = title;
 		this.updateHeader();
 		this.checkSitting();
+		void this.loadBookmarks();
 	}
 
 	/** You are reading this book now: it is on screen and the app is in front. */
@@ -253,13 +298,17 @@ export class ReaderView extends FileView {
 		}
 	}
 
-	/** A known card: a 0.1 card moves into «Книги», one not started becomes «читаю», an old one gets its cover. */
-	private async keepCard(card: TFile, book: TFile, data: BookData): Promise<void> {
+	/**
+	 * A known card: a 0.1 card moves into «Книги», one not started becomes «читаю», an old one gets
+	 * its cover. A card made by hand gets the file's fingerprint: bookmark links find the book by it.
+	 */
+	private async keepCard(card: TFile, book: TFile, data: BookData, fingerprint: string): Promise<void> {
 		const cards = this.plugin.cards;
 		if (await cards.relocate(card, book, cardName(data))) {
 			new Notice(`Читальня: карточка книги переехала в «${this.plugin.settings.cardsFolder}».`, 6000);
 		}
 		await cards.markOpened(card);
+		if (cards.linkedBook(card)?.path === book.path) await cards.keepFingerprint(card, fingerprint);
 		const core = this.core;
 		if (core && !cards.cover(card)) {
 			void this.plugin.library.coverFromBook(card, core.book).catch((e) => console.error("[ars-reader] cover", e));
@@ -346,6 +395,10 @@ export class ReaderView extends FileView {
 		this.chapter = null;
 		this.pendingFollow = false;
 		this.first = null;
+		this.fingerprint = "";
+		this.bookmarks = [];
+		this.bookmarkTicket++;
+		this.markPage();
 		this.hinted.clear();
 		this.hideHint();
 		this.setImmersive(false);
@@ -357,6 +410,8 @@ export class ReaderView extends FileView {
 		el.empty();
 		el.addClass("ars-reader");
 		this.stageEl = el.createDiv({ cls: "ars-reader-stage" });
+		// A ribbon over the corner of a page with a bookmark: seen in full screen too
+		this.ribbonEl = this.stageEl.createDiv({ cls: "ars-reader-ribbon", attr: { "aria-hidden": "true" } });
 		this.footerEl = el.createDiv({ cls: "ars-reader-footer" });
 		this.sliderEl = this.footerEl.createEl("input", {
 			cls: "ars-reader-slider",
@@ -412,6 +467,7 @@ export class ReaderView extends FileView {
 		}
 		this.statusEl.setText(parts.filter(Boolean).join(" · "));
 		if (document.activeElement !== this.sliderEl) this.sliderEl.value = String(p.fraction ?? 0);
+		this.markPage();
 
 		if (!this.chapters.length) return;
 		const k = chapterOf(this.chapterMap, p.tocItem);
@@ -511,12 +567,122 @@ export class ReaderView extends FileView {
 		if (Platform.isMobile) setFullscreen(active && this.containerEl.hasClass(IMMERSIVE), this.pageBg);
 	}
 
-	async openToc(): Promise<void> {
+	/** Table of contents and, beside it, the bookmarks. */
+	async openToc(tab: TocTab = "toc"): Promise<void> {
 		const core = this.core;
 		if (!core) return;
 		const marks = await this.chapterMarks().catch(() => new Map<TOCItem, ChapterMark>());
+		await this.loadBookmarks();
 		if (this.core !== core) return;
-		new TocModal(this.app, core.book.toc ?? [], core.progress?.tocItem?.href, (href) => void core.goTo(href), marks).open();
+		new TocModal(this.app, {
+			toc: core.book.toc ?? [],
+			current: core.progress?.tocItem?.href,
+			go: (href) => void core.goTo(href),
+			marks,
+			tab,
+			bookmarks: {
+				available: !!this.card,
+				list: () => sortBookmarks(this.bookmarks),
+				here: () => new Set(this.pageMarks().map((b) => b.cfi)),
+				go: (cfi) => void core.goTo(cfi),
+				remove: (cfi) => this.removeBookmarks([cfi]),
+			},
+		}).open();
+	}
+
+	// ── bookmarks ──
+
+	/** The card's bookmarks again: after a change here, on the other device or by hand. */
+	private async loadBookmarks(): Promise<void> {
+		const card = this.card;
+		const ticket = ++this.bookmarkTicket;
+		let list: Bookmark[] = [];
+		if (card) {
+			try {
+				list = await this.plugin.cards.bookmarks(card);
+			} catch (e) {
+				console.error("[ars-reader] bookmarks", e);
+				return;
+			}
+		}
+		if (ticket !== this.bookmarkTicket || this.card !== card) return;
+		this.bookmarks = list;
+		this.markPage();
+	}
+
+	/** The bookmarks on the page on screen. */
+	private pageMarks(): Bookmark[] {
+		const cfi = this.core?.progress?.cfi;
+		const page = cfi ? pageBounds(cfi) : null;
+		if (!page) return [];
+		return this.bookmarks.filter((b) => onPage(b.cfi, page.start, page.end));
+	}
+
+	/** The button and the ribbon show whether this page has a bookmark. */
+	private markPage(): void {
+		const on = this.pageMarks().length > 0;
+		const b = this.bookmarkEl;
+		if (b) {
+			b.toggleClass("is-marked", on);
+			b.setAttribute("aria-label", on ? "Убрать закладку" : "Закладка");
+			b.setAttribute("aria-pressed", String(on));
+		}
+		this.ribbonEl?.toggleClass("is-shown", on);
+	}
+
+	/** «Закладка»: on this page, or off it if it has one. */
+	async toggleBookmark(): Promise<void> {
+		const core = this.core;
+		if (!core) return;
+		const card = this.card;
+		if (!card) {
+			new Notice("Читальня: у книги нет карточки, закладке негде храниться. Заполни данные: ⋮ → «Данные книги».", 8000);
+			return;
+		}
+		const p = core.progress;
+		const page = p?.cfi ? pageBounds(p.cfi) : null;
+		if (!p || !page) return;
+		const here = this.pageMarks();
+		if (here.length) {
+			await this.removeBookmarks(here.map((b) => b.cfi)).catch((e) => this.bookmarkFailed(e, true));
+			return;
+		}
+		const b: Bookmark = { cfi: page.start, label: this.placeLabel(p), excerpt: excerptOf(core.pageText()) };
+		// The ribbon shows at once; the card is written right after
+		this.bookmarks = [...this.bookmarks, b];
+		this.markPage();
+		try {
+			await this.plugin.cards.addBookmark(card, this.fingerprint, b);
+		} catch (e) {
+			this.bookmarkFailed(e);
+		}
+		if (this.card === card) await this.loadBookmarks();
+	}
+
+	private async removeBookmarks(places: string[]): Promise<void> {
+		const card = this.card;
+		if (!card) return;
+		const gone = new Set(places);
+		this.bookmarks = this.bookmarks.filter((b) => !gone.has(b.cfi));
+		this.markPage();
+		try {
+			await this.plugin.cards.removeBookmarks(card, places);
+		} finally {
+			if (this.card === card) await this.loadBookmarks();
+		}
+	}
+
+	private bookmarkFailed(e: unknown, removing = false): void {
+		console.error("[ars-reader] bookmark", e);
+		const what = removing ? "закладка осталась в карточке" : "закладка не записалась в карточку";
+		new Notice(`Читальня: ${what}. ${e instanceof Error ? e.message : ""}`, 8000);
+	}
+
+	/** «Глава 3 · 42%»; a PDF or a comic has pages: «Глава 3 · стр. 12». */
+	private placeLabel(p: Progress): string {
+		const chapter = p.tocItem?.label ?? "";
+		const place = this.core?.isFixedLayout && p.section ? `стр. ${p.section.current + 1}` : `${Math.round((p.fraction ?? 0) * 100)}%`;
+		return bookmarkLabel(chapter, place);
 	}
 
 	/** Read past a chapter: the furthest place is beyond its end. Skeleton: written under its heading. */

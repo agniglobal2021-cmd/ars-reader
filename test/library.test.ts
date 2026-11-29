@@ -1,10 +1,15 @@
 // The reading journal, the statistics and the library's note: pure parts, no Obsidian.
+import { authorKey, authorNames, findAuthor, groupAuthors, NO_AUTHOR, surname } from "../src/authors";
+import {
+	bookmarkLabel, bookmarkLine, bookmarksOf, excerptOf, onPage, pageBounds, parsePlaceUri, placeUri, plainLine, sortBookmarks,
+	withBookmark, withoutBookmarks,
+} from "../src/bookmarks";
 import { localDate } from "../src/dates";
 import { cleanDevice, journalFile, parseJournal, sessionLine, Sitting } from "../src/sessions";
 import { canonical, cleanName, renamed, sameName, tidy, toggled } from "../src/collections";
 import { sizeText, trashText } from "../src/delete-text";
 import { arrange, sessionTime, shelfOf, type Entry } from "../src/library-data";
-import { pick, norm } from "../src/library-ui";
+import { pick, pickAuthors, norm, type UiBook } from "../src/library-ui";
 import { baseBlock } from "../src/library-note";
 import { skeletonCount } from "../src/outline/doc";
 import { minutesText, plural, readingStats, weekStart } from "../src/stats";
@@ -93,7 +98,7 @@ import { check, same } from "./check";
 // ── shelves, search, filters ──
 {
 	const e = (title: string, status: "читаю" | "не начал" | "дочитал", extra: Partial<Entry> = {}): Entry => ({
-		id: title, title, author: "Автор", cover: null, progress: 0, chapter: "", status, collections: [],
+		id: title, title, author: "Автор", authors: ["Автор"], cover: null, progress: 0, chapter: "", status, collections: [],
 		search: norm(`${title} Автор`), hasFile: true, card: {} as Entry["card"], book: null, coverFile: null,
 		added: 0, lastRead: 0, started: "", finished: "", ...extra,
 	});
@@ -152,4 +157,83 @@ import { check, same } from "./check";
 	same("size: a tiny file is a kilobyte", sizeText(20), "1 КБ");
 	same("size: megabytes with a comma", sizeText(Math.round(2.43 * 1024 * 1024)), "2,4 МБ");
 	check("trash: Obsidian's own, the device's, for good", trashText("local").includes(".trash") && trashText("system").includes("корзину устройства") && trashText("none").includes("насовсем"));
+}
+
+// ── authors: by surname, one however written, several books a folder ──
+{
+	same("surname: name first", surname("Лев Толстой"), "Толстой");
+	same("surname: initials first", surname("Л. Н. Толстой"), "Толстой");
+	same("surname: initials after", surname("Толстой Л. Н."), "Толстой");
+	same("surname: initials run together", surname("Толстой Л.Н."), "Толстой");
+	same("surname: a particle stays out of it", surname("Антуан де Сент-Экзюпери"), "Сент-Экзюпери");
+	same("surname: «мл.» is no surname", surname("Мартин Лютер Кинг мл."), "Кинг");
+	same("surname: one name", surname("Платон"), "Платон");
+	same("authors: through a comma or a semicolon, as the form takes them", authorNames(["Илья Ильф, Евгений Петров", " Лев   Толстой ", "А; Б"]), ["Илья Ильф", "Евгений Петров", "Лев Толстой", "А", "Б"]);
+	check("authors: one whatever the order of words, the case, «ё» and the dots",
+		authorKey("Лев Толстой") === authorKey("толстой лев") && authorKey("Толстой Л.Н.") === authorKey("Толстой Л. Н.")
+		&& authorKey("Фёдор Достоевский") === authorKey("Федор Достоевский") && authorKey("Лев Толстой") !== authorKey("Алексей Толстой"));
+	const b = (title: string, ...authors: string[]): UiBook => ({
+		id: title, title, author: authors.join(", "), authors, cover: null, progress: 0, chapter: "", status: "не начал", collections: [],
+		search: norm(`${title} ${authors.join(" ")}`), hasFile: true,
+	});
+	const books = [
+		b("Война и мир", "Лев Толстой"), b("Анна Каренина", "толстой лев"), b("Аэлита", "Алексей Толстой"),
+		b("Двенадцать стульев", "Илья Ильф, Евгений Петров"), b("Без подписи"), b("Бесы", "Ф. М. Достоевский", "Ф. М. Достоевский"),
+	];
+	const authors = groupAuthors(books);
+	same("authors: by surname, then the whole name; «Без автора» last", authors.map((a) => `${a.name}:${a.books.length}`),
+		["Ф. М. Достоевский:1", "Илья Ильф:1", "Евгений Петров:1", "Алексей Толстой:1", "Лев Толстой:2", `${NO_AUTHOR}:1`]);
+	same("authors: an author's books by title", authors.find((a) => a.name === "Лев Толстой")?.books.map((x) => x.title), ["Анна Каренина", "Война и мир"]);
+	check("authors: a book of two authors is under both", authors.filter((a) => a.books.some((x) => x.title === "Двенадцать стульев")).length === 2);
+	same("authors: found by any spelling", findAuthor(authors, "ТОЛСТОЙ ЛЕВ")?.name, "Лев Толстой");
+	same("authors: the books without one", findAuthor(authors, NO_AUTHOR)?.books.map((x) => x.title), ["Без подписи"]);
+	const model = { reading: [], fresh: books, done: [], collections: [], authors, stats: null };
+	same("authors: a search by name or by a book", pickAuthors(model, "аэлита").map((a) => a.name), ["Алексей Толстой"]);
+	same("authors: an author's page lists the books", pick(model, "", { kind: "author", name: "лев толстой" }).map((x) => x.title), ["Анна Каренина", "Война и мир"]);
+}
+
+// ── bookmarks: lines in the card ──
+{
+	const cfi = "epubcfi(/6/14!/4/2/10/1:0)";
+	const uri = placeUri("a1b2", cfi);
+	check("bookmark: the address has no bracket Markdown would stop at", !/[()[\] ]/.test(uri) && uri.startsWith("obsidian://ars-reader?book=a1b2&at=epubcfi%28"), uri);
+	same("bookmark: the address read back", parsePlaceUri(uri), { book: "a1b2", at: cfi });
+	same("bookmark: not a place", parsePlaceUri("obsidian://ars-reader?book=a1b2&at=глава"), null);
+	same("bookmark: text that Markdown leaves alone", plainLine(" Глава [1]\n *важное* #тег ^id $x$ "), "Глава (1) важное тег id x");
+	same("bookmark: a label", bookmarkLabel("Глава 3. Тайна", "42%"), "Глава 3. Тайна · 42%");
+	same("bookmark: a label without a chapter", bookmarkLabel("", "стр. 12"), "стр. 12");
+	same("bookmark: the first words, cut at a word", excerptOf("Он вошёл в комнату и увидел, что свеча на столе догорела, а письмо исчезло без следа навсегда", 40), "Он вошёл в комнату и увидел, что свеча…");
+	same("bookmark: a short page as it is", excerptOf("  Конец.  "), "Конец.");
+	same("bookmark: the book's own «…» at the cut stays single", excerptOf("Светлый двор видел тихий хлеб свеча порог колокол… Дальний дорога", 50), "Светлый двор видел тихий хлеб свеча порог колокол…");
+	const line = bookmarkLine("a1b2", { cfi, label: "Глава 3 · 42%", excerpt: "Он вошёл" });
+	same("bookmark: one line", line, `- [Глава 3 · 42%](${uri}) «Он вошёл»`);
+	const other = bookmarkLine("a1b2", { cfi: "epubcfi(/6/8!/4/2/1:0)", label: "Глава 1 · 5%", excerpt: "" });
+	const card = "![[Обложка.jpg|180]]\n\n> [!abstract] Аннотация\n> О книге\n\nМои записи.\n";
+	const one = withBookmark(card, line);
+	same("bookmark: the first one makes «## Закладки» at the end", one, `${card}\n## Закладки\n\n${line}\n`);
+	same("bookmark: read back", bookmarksOf(one), [{ cfi, label: "Глава 3 · 42%", excerpt: "Он вошёл" }]);
+	const two = withBookmark(one, other);
+	same("bookmark: the next one under it", bookmarksOf(two).map((x) => x.label), ["Глава 3 · 42%", "Глава 1 · 5%"]);
+	same("bookmark: an empty card", withBookmark("", line), `## Закладки\n\n${line}\n`);
+	const later = "## Закладки\n\n" + line + "\n\n## Мысли\n\nтекст\n";
+	same("bookmark: a section with your heading after it", withBookmark(later, other), `## Закладки\n\n${line}\n${other}\n\n## Мысли\n\nтекст\n`);
+	same("bookmark: an empty section", withBookmark("## Закладки\n## Мысли\n", line), `## Закладки\n\n${line}\n\n## Мысли\n`);
+	same("bookmark: only the section counts", bookmarksOf(`${line}\n\n## Мысли\n${other}\n`), []);
+	const renamed = two.replace("[Глава 1 · 5%]", "[Где про свечу]");
+	same("bookmark: a name given in the card", bookmarksOf(renamed)[1].label, "Где про свечу");
+	same("bookmark: taken out, the rest stays", withoutBookmarks(two, new Set([cfi])), `${card}\n## Закладки\n\n${other}\n`);
+	same("bookmark: the last one out, the heading goes too", withoutBookmarks(one, new Set([cfi])), card);
+	same("bookmark: lines written under a bookmark go with it", withoutBookmarks(`## Закладки\n\n${line}\n  - важно\n${other}\n`, new Set([cfi])), `## Закладки\n\n${other}\n`);
+	same("bookmark: your own text keeps the section", withoutBookmarks(`## Закладки\n\n${line}\n\nЕщё вернуться к главе 5.\n`, new Set([cfi])), "## Закладки\n\nЕщё вернуться к главе 5.\n");
+	same("bookmark: a place that is not there changes nothing", withoutBookmarks(two, new Set(["epubcfi(/6/2!/4)"])), two);
+	same("bookmark: between your headings", withoutBookmarks(`## Мысли\nа\n\n## Закладки\n\n${line}\n\n## Ещё\nб\n`, new Set([cfi])), "## Мысли\nа\n\n## Ещё\nб\n");
+	same("bookmarks: in the order of the book", sortBookmarks([{ cfi, label: "b", excerpt: "" }, { cfi: "epubcfi(/6/8!/4/2/1:0)", label: "a", excerpt: "" }]).map((x) => x.label), ["a", "b"]);
+	const page = pageBounds("epubcfi(/6/14!/4,/2/10/1:0,/2/20/1:15)");
+	same("page: where it starts and ends", page, { start: "epubcfi(/6/14!/4/2/10/1:0)", end: "epubcfi(/6/14!/4/2/20/1:15)" });
+	check("page: a bookmark at its start is on it", !!page && onPage(cfi, page.start, page.end));
+	check("page: one in the middle too (bigger letters)", !!page && onPage("epubcfi(/6/14!/4/2/12/1:40)", page.start, page.end));
+	check("page: the next page's start is not", !!page && !onPage("epubcfi(/6/14!/4/2/20/1:15)", page.start, page.end) && !onPage("epubcfi(/6/16!/4/2/1:0)", page.start, page.end));
+	check("page: a page before is not", !!page && !onPage("epubcfi(/6/12!/4/2/1:0)", page.start, page.end));
+	check("page: a PDF page is one place", onPage("epubcfi(/6/8)", "epubcfi(/6/8)", "epubcfi(/6/8)") && !onPage("epubcfi(/6/10)", "epubcfi(/6/8)", "epubcfi(/6/8)"));
+	check("page: a place that cannot be read is on no page", !onPage("глава", "epubcfi(/6/8)", "epubcfi(/6/8)"));
 }

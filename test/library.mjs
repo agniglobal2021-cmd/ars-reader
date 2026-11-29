@@ -136,6 +136,43 @@ async function open(options, file, label) {
 			.every((c, i) => managed[i] === c), managed.join(", "));
 	await S(p, "clearCalls");
 
+	// Authors: every one by surname; one with several books is a folder
+	const withAuthors = await S(p, "texts", ".ars-lib-chip");
+	check("library: «Авторы» right after «Все», with their number", withAuthors[1] === "Авторы12", withAuthors.join("|"));
+	await S(p, "chip", "Авторы");
+	const tiles = await S(p, "authorTiles");
+	const AUTHORS = ["Блаженный Августин", "Иоганн Валентин Андреэ", "Дионисий Ареопагит", "Игнатий Брянчанинов", "Михаил Булгаков",
+		"папка Фёдор Достоевский", "Илья Ильф", "Иоанн Лествичник", "Михаэль Майер", "Евгений Петров", "Сост. Никодим Святогорец", "папка Гермес Трисмегист"];
+	check("library: the authors by surname, several books make a folder", tiles.join("|") === AUTHORS.join("|"), tiles.join("|"));
+	check("library: a folder shows its books' covers in a stack", (await S(p, "count", '.ars-lib-folder[data-author="Гермес Трисмегист"] .ars-lib-stack .ars-lib-cover')) === 2);
+	check("library: the authors' page fits", (await S(p, "overflow")).length === 0, JSON.stringify(await S(p, "overflow")));
+	await shot(p, "22c-library-authors");
+	await S(p, "folder", "Фёдор Достоевский");
+	check("library: a folder opens the author's books",
+		(await S(p, "texts", ".ars-lib-results .ars-lib-section-title"))[0] === "Фёдор Достоевский"
+		&& (await S(p, "texts", ".ars-lib-results .ars-lib-book-title")).join("|") === "Братья Карамазовы|Записки из подполья",
+		(await S(p, "texts", ".ars-lib-results .ars-lib-book-title")).join("|"));
+	check("library: …with «Авторы» still pressed and the way back", (await S(p, "active")).join() === "Авторы" && (await S(p, "texts", ".ars-lib-back"))[0] === "← Все авторы");
+	await shot(p, "22d-library-author");
+	await S(p, "back");
+	check("library: «← Все авторы» goes back to the authors", (await S(p, "filter")) === JSON.stringify({ kind: "authors" }), await S(p, "filter"));
+	await S(p, "folder", "Гермес Трисмегист");
+	await S(p, "chip", "Авторы");
+	check("library: from a folder, «Авторы» leads back to every author", (await S(p, "filter")) === JSON.stringify({ kind: "authors" }), await S(p, "filter"));
+	await S(p, "search", "трисмегист");
+	check("library: the search finds authors", (await S(p, "authorTiles")).join("|") === "папка Гермес Трисмегист", (await S(p, "authorTiles")).join("|"));
+	await S(p, "search", "стульев");
+	check("library: …and by a book of theirs; a book of two authors is under both", (await S(p, "authorTiles")).join("|") === "Илья Ильф|Евгений Петров", (await S(p, "authorTiles")).join("|"));
+	await S(p, "search", "");
+	await S(p, "tapFirst", ".ars-lib-authors .ars-lib-book:not(.ars-lib-folder)");
+	check("library: an author with one book is that book: a tap opens it", (await S(p, "calls"))[0] === "open:Исповедь", (await S(p, "calls")).join(", "));
+	await S(p, "showAuthor", "достоевский фёдор");
+	check("library: an author's page found whatever the spelling", (await S(p, "texts", ".ars-lib-results .ars-lib-section-title"))[0] === "Фёдор Достоевский");
+	await S(p, "chip", "Авторы");
+	await S(p, "chip", "Авторы");
+	check("library: «Авторы» again shows everything", (await S(p, "count", ".ars-lib-hero")) === 1);
+	await S(p, "clearCalls");
+
 	await S(p, "tapFirst", '[data-shelf="fresh"] .ars-lib-book');
 	await S(p, "press", '[data-shelf="done"] .ars-lib-book', 600);
 	await S(p, "tapFirst", ".ars-lib-continue");
@@ -165,6 +202,21 @@ async function open(options, file, label) {
 	await p.evaluate(() => document.querySelector(".ars-lib-scroll").scrollTo(0, 0));
 	await p.waitForTimeout(150);
 	await shot(p, "26-library-iphone-dark");
+	check("library iphone: «Авторы» is on screen without scrolling the row", await p.evaluate(() => {
+		const c = [...document.querySelectorAll(".ars-lib-chip")].find((x) => x.firstElementChild?.textContent === "Авторы");
+		return !!c && c.getBoundingClientRect().right <= innerWidth;
+	}));
+	await S(p, "chip", "Авторы");
+	await p.waitForTimeout(150);
+	check("library iphone: the authors' page fits", (await S(p, "overflow")).length === 0, JSON.stringify(await S(p, "overflow")));
+	await shot(p, "26b-library-iphone-authors");
+	await S(p, "scrollTo", 400);
+	const y = await S(p, "scrollTop");
+	await S(p, "folder", "Гермес Трисмегист");
+	const inside = await S(p, "scrollTop");
+	await S(p, "back");
+	check("library iphone: a folder opens at its top, back from it the authors are where you left them", y > 0 && inside === 0 && (await S(p, "scrollTop")) === y,
+		JSON.stringify({ y, inside, back: await S(p, "scrollTop") }));
 	await S(p, "mount", "empty");
 	await p.waitForTimeout(100);
 	check("library: an empty library says so and offers to add", (await S(p, "count", ".ars-lib-empty .ars-lib-button")) === 1);

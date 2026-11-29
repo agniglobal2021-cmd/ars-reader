@@ -152,7 +152,14 @@ class Plugin extends Component {
 	addCommand(c) { this.app.commands[c.id] = c; return c; } addSettingTab() {}
 	registerView(t, make) { if (this.app.viewRegistry.viewByType[t]) throw new Error(`Attempting to register an existing view type "${t}"`); this.app.viewRegistry.viewByType[t] = make; this.register(() => delete this.app.viewRegistry.viewByType[t]); }
 	registerExtensions(exts, t) { for (const e of exts) { if (this.app.viewRegistry.typeByExtension[e]) throw new Error(`Attempting to register an existing file extension "${e}"`); this.app.viewRegistry.typeByExtension[e] = t; } }
-	registerEditorExtension() {} registerMarkdownPostProcessor() {} registerMarkdownCodeBlockProcessor() {} registerObsidianProtocolHandler() {} registerHoverLinkSource() {}
+	registerEditorExtension() {} registerMarkdownPostProcessor() {} registerMarkdownCodeBlockProcessor() {} registerHoverLinkSource() {}
+	// obsidian://<action>?…: the tests call window.__protocol[action](params) as a tapped link would
+	registerObsidianProtocolHandler(action, handler) {
+		const all = (window.__protocol ??= {});
+		if (all[action]) throw new Error(`Action "${action}" is already registered as a handler.`);
+		all[action] = handler;
+		this.register(() => { if (all[action] === handler) delete all[action]; });
+	}
 	addStatusBarItem() { return createDiv(); } removeCommand() {}
 }
 const Platform = { isMobile: true, isMobileApp: true, isIosApp: true, isAndroidApp: false, isTablet: true, isPhone: false, isDesktop: false, isDesktopApp: false, isMacOS: false, isWin: false, isLinux: false, isSafari: true };
@@ -195,8 +202,9 @@ window.__makeApp = function makeApp(entries) {
 		read: async (f) => (typeof f.data === "string" ? f.data : ""),
 		cachedRead: async (f) => (typeof f.data === "string" ? f.data : ""),
 		readBinary: async (f) => (f.data instanceof ArrayBuffer ? f.data.slice(0) : new ArrayBuffer(0)),
-		modify: async (f, d) => { f.data = d; },
-		process: async (f, fn) => { f.data = fn(typeof f.data === "string" ? f.data : ""); return f.data; },
+		// As in Obsidian: the note is indexed again and «changed» follows
+		modify: async (f, d) => { f.data = d; setTimeout(() => metadataCache.trigger("changed", f), 0); },
+		process: async (f, fn) => { f.data = fn(typeof f.data === "string" ? f.data : ""); setTimeout(() => metadataCache.trigger("changed", f), 0); return f.data; },
 		create: async (p, d) => { const f = addFile(p, d, {}); vault.trigger("create", f); return f; },
 		createBinary: async (p, d) => { const f = addFile(p, d); vault.trigger("create", f); return f; },
 		createFolder: async (p) => { addFolder(p); return folders.get(p); },

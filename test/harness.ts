@@ -1,6 +1,7 @@
 // Browser test page: drives the same ReaderCore the plugin uses, without Obsidian.
 import type { Progress } from "../vendor/foliate-js/view.js";
 import { readLook } from "../src/book-css";
+import { onPage, pageBounds } from "../src/bookmarks";
 import { bookChapters, chapterIndex, chapterOf } from "../src/chapters";
 import { readBook } from "../src/book-file";
 import { bookData } from "../src/book-meta";
@@ -351,4 +352,31 @@ async function closeMidway() {
 	return true;
 }
 
-(window as unknown as { H: unknown }).H = { turning, pdfInfo, tint, chapters, open, step, goTo, update, docInfo, pwned, clickInBook, submitForm, cspProbe, summary, settle, bookFile, unreadable, covers, zoom, scrollZoomed, closeMidway };
+/**
+ * A bookmark as the reader makes one: where the page on screen starts, with the page's text. Is it
+ * on this page and not on the next; after bigger letters, does going to it find its page again?
+ */
+async function bookmarkTrip() {
+	const core = state.core!;
+	const bounds = () => pageBounds(core.progress?.cfi ?? "");
+	const page = bounds();
+	if (!page) return null;
+	const mark = page.start;
+	const text = core.pageText().replace(/\s+/g, " ").trim();
+	const here = onPage(mark, page.start, page.end);
+	await core.next();
+	await settle(500);
+	const next = bounds();
+	const onNext = !!next && onPage(mark, next.start, next.end);
+	core.update({ ...state.settings, fontSize: state.settings.fontSize + 6 }, state.theme, readLook(host()));
+	await settle(700);
+	await core.goTo(mark);
+	await settle(700);
+	const back = bounds();
+	const found = !!back && onPage(mark, back.start, back.end);
+	core.update(state.settings, state.theme, readLook(host()));
+	await settle(500);
+	return { text: text.slice(0, 60), here, onNext, found };
+}
+
+(window as unknown as { H: unknown }).H = { turning, pdfInfo, tint, chapters, open, step, goTo, update, docInfo, pwned, clickInBook, submitForm, cspProbe, summary, settle, bookFile, unreadable, covers, zoom, scrollZoomed, closeMidway, bookmarkTrip };
